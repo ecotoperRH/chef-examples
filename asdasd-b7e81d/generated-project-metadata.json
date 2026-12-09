@@ -1,0 +1,20 @@
+[
+  {
+    "name": "nginx-multisite",
+    "path": "cookbooks/nginx-multisite",
+    "description": "Installs and configures Nginx for three SSL-enabled virtual hosts, including static content, TLS, redirects, security headers, Fail2ban, firewall rules, and host hardening.",
+    "technology": "Chef"
+  },
+  {
+    "name": "cache",
+    "path": "cookbooks/cache",
+    "description": "Installs and configures Memcached and Redis, including Redis service management, logging, authentication, and customized server configuration.",
+    "technology": "Chef"
+  },
+  {
+    "name": "fastapi-tutorial",
+    "path": "cookbooks/fastapi-tutorial",
+    "description": "Provisions a FastAPI application from GitHub with Python, PostgreSQL, a virtual environment, application configuration, and a systemd-managed Uvicorn service.",
+    "technology": "Chef"
+  }
+]
