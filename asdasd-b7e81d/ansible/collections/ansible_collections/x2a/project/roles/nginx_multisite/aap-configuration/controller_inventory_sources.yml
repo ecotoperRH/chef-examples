@@ -1,0 +1,10 @@
+---
+controller_inventory_sources:
+- name: asdasd-b7e81d_project_inventory
+  inventory: asdasd-b7e81d_inventory
+  organization: Default
+  source: scm
+  source_project: asdasd-b7e81d
+  source_path: ansible/inventory/hosts.yml
+  overwrite: true
+  update_on_launch: true

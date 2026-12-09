@@ -1,0 +1,241 @@
+# Unsupported pre-flight checks: detailed configuration grep values, log tails/journals, raw port scans,
+# certificate validity dates/issuer, UFW rule formatting, and kernel sysctl values have no stated
+# expected outcome suitable for a deterministic assertion here.
+---
+- name: Verify nginx multisite deployment
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Verify expected deployed files exist
+      ansible.builtin.stat:
+        path: "{{ item_path }}"
+      loop:
+        - /etc/nginx/nginx.conf
+        - /etc/nginx/conf.d/security.conf
+        - /etc/nginx/sites-available/test.cluster.local
+        - /etc/nginx/sites-available/ci.cluster.local
+        - /etc/nginx/sites-available/status.cluster.local
+        - /etc/nginx/sites-enabled/test.cluster.local
+        - /etc/nginx/sites-enabled/ci.cluster.local
+        - /etc/nginx/sites-enabled/status.cluster.local
+        - /etc/fail2ban/jail.local
+        - /etc/sysctl.d/99-security.conf
+        - /etc/ssh/sshd_config
+        - /etc/ssl/certs/test.cluster.local.crt
+        - /etc/ssl/private/test.cluster.local.key
+        - /etc/ssl/certs/ci.cluster.local.crt
+        - /etc/ssl/private/ci.cluster.local.key
+        - /etc/ssl/certs/status.cluster.local.crt
+        - /etc/ssl/private/status.cluster.local.key
+        - /opt/server/test/index.html
+        - /opt/server/ci/index.html
+        - /opt/server/status/index.html
+        - /var/log/nginx/access.log
+        - /var/log/nginx/error.log
+        - /var/log/nginx/test.cluster.local_access.log
+        - /var/log/nginx/test.cluster.local_error.log
+        - /var/log/nginx/ci.cluster.local_access.log
+        - /var/log/nginx/ci.cluster.local_error.log
+        - /var/log/nginx/status.cluster.local_access.log
+        - /var/log/nginx/status.cluster.local_error.log
+      loop_control:
+        loop_var: item_path
+      register: deployed_paths
+
+    - name: Assert expected deployed files exist
+      ansible.builtin.assert:
+        that:
+          - item_path_result.stat.exists
+        loop: "{{ deployed_paths.results }}"
+        loop_control:
+          loop_var: item_path_result
+
+    - name: Verify the default Nginx site is absent
+      ansible.builtin.stat:
+        path: /etc/nginx/sites-enabled/default
+      register: default_site
+
+    - name: Assert the default Nginx site is absent
+      ansible.builtin.assert:
+        that:
+          - not default_site.stat.exists
+
+    - name: Gather installed package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Assert required packages are installed
+      ansible.builtin.assert:
+        that:
+          - item_package in ansible_facts.packages
+        loop:
+          - nginx
+          - openssl
+          - ca-certificates
+          - fail2ban
+          - ufw
+        loop_control:
+          loop_var: item_package
+
+    - name: Gather service facts
+      ansible.builtin.service_facts:
+
+    - name: Assert required services are active
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services[item_service]['state'] == 'running'
+        loop:
+          - nginx.service
+          - fail2ban.service
+          - ssh.service
+        loop_control:
+          loop_var: item_service
+
+    - name: Validate Nginx configuration
+      ansible.builtin.command:
+        argv:
+          - nginx
+          - -t
+      changed_when: false
+
+    - name: Validate SSH daemon configuration
+      ansible.builtin.command:
+        argv:
+          - sshd
+          - -t
+      changed_when: false
+
+    - name: Check configured virtual hosts and listen ports
+      ansible.builtin.command:
+        argv:
+          - nginx
+          - -T
+      register: nginx_configuration
+      changed_when: false
+
+    - name: Assert configured virtual hosts and listen ports are present
+      ansible.builtin.assert:
+        that:
+          - "'test.cluster.local' in nginx_configuration.stdout"
+          - "'ci.cluster.local' in nginx_configuration.stdout"
+          - "'status.cluster.local' in nginx_configuration.stdout"
+          - "'listen 80' in nginx_configuration.stdout"
+          - "'listen 443' in nginx_configuration.stdout"
+
+    - name: Verify HTTP and HTTPS behavior for each site
+      ansible.builtin.uri:
+        url: "{{ item_site['http_url'] }}"
+        headers:
+          Host: "{{ item_site['name'] }}"
+        follow_redirects: none
+        status_code: 301
+      loop:
+        - name: test.cluster.local
+          http_url: http://127.0.0.1/
+        - name: ci.cluster.local
+          http_url: http://127.0.0.1/
+        - name: status.cluster.local
+          http_url: http://127.0.0.1/
+      loop_control:
+        loop_var: item_site
+
+    - name: Verify HTTPS serves each site
+      ansible.builtin.uri:
+        url: https://127.0.0.1/
+        headers:
+          Host: "{{ item_https['name'] }}"
+        validate_certs: false
+        status_code: 200
+      loop:
+        - name: test.cluster.local
+        - name: ci.cluster.local
+        - name: status.cluster.local
+      loop_control:
+        loop_var: item_https
+
+    - name: Inspect TLS certificate subjects
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - x509
+          - -in
+          - "{{ item_certificate['path'] }}"
+          - -noout
+          - -subject
+      loop:
+        - name: test.cluster.local
+          path: /etc/ssl/certs/test.cluster.local.crt
+        - name: ci.cluster.local
+          path: /etc/ssl/certs/ci.cluster.local.crt
+        - name: status.cluster.local
+          path: /etc/ssl/certs/status.cluster.local.crt
+      loop_control:
+        loop_var: item_certificate
+      register: certificate_subjects
+      changed_when: false
+
+    - name: Assert each certificate contains its site common name
+      ansible.builtin.assert:
+        that:
+          - "item_subject['item']['name'] in item_subject['stdout']"
+        loop: "{{ certificate_subjects.results }}"
+        loop_control:
+          loop_var: item_subject
+
+    - name: Inspect private key metadata
+      ansible.builtin.stat:
+        path: "{{ item_key['path'] }}"
+      loop:
+        - name: test.cluster.local
+          path: /etc/ssl/private/test.cluster.local.key
+        - name: ci.cluster.local
+          path: /etc/ssl/private/ci.cluster.local.key
+        - name: status.cluster.local
+          path: /etc/ssl/private/status.cluster.local.key
+      loop_control:
+        loop_var: item_key
+      register: private_key_metadata
+
+    - name: Assert private key ownership and mode
+      ansible.builtin.assert:
+        that:
+          - item_key_result.stat.pw_name == 'root'
+          - item_key_result.stat.gr_name == 'ssl-cert'
+          - item_key_result.stat.mode == '0640'
+        loop: "{{ private_key_metadata.results }}"
+        loop_control:
+          loop_var: item_key_result
+
+    - name: Check firewall status and allowed ports
+      ansible.builtin.command:
+        argv:
+          - ufw
+          - status
+          - verbose
+      register: firewall_status
+      changed_when: false
+
+    - name: Assert firewall policy and required ports
+      ansible.builtin.assert:
+        that:
+          - "'Status: active' in firewall_status.stdout"
+          - "'Default: deny (incoming)' in firewall_status.stdout"
+          - "'22/tcp' in firewall_status.stdout"
+          - "'80/tcp' in firewall_status.stdout"
+          - "'443/tcp' in firewall_status.stdout"
+
+    - name: Check Fail2ban jails
+      ansible.builtin.command:
+        argv:
+          - fail2ban-client
+          - status
+      register: fail2ban_status
+      changed_when: false
+
+    - name: Assert required Fail2ban jails are exposed
+      ansible.builtin.assert:
+        that:
+          - "'sshd' in fail2ban_status.stdout"
+          - "'nginx-http-auth' in fail2ban_status.stdout"
+          - "'nginx-limit-req' in fail2ban_status.stdout"
+          - "'nginx-botsearch' in fail2ban_status.stdout"

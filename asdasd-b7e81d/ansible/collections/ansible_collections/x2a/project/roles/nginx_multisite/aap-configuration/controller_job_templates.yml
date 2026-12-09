@@ -1,0 +1,9 @@
+---
+controller_templates:
+- name: asdasd-b7e81d_nginx_multisite
+  organization: Default
+  project: asdasd-b7e81d
+  job_type: run
+  playbook: ansible/run_nginx_multisite.yml
+  inventory: asdasd-b7e81d_inventory
+  prevent_instance_group_fallback: false
