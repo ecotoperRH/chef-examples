@@ -1,0 +1,260 @@
+---
+# Unsupported pre-flight checks: fail2ban-client output, log tails, and journal output have no
+# stated expected result; certificate validity dates are reported without a stated expected value.
+- name: Verify nginx-multisite pre-flight expectations
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Verify required service states
+      ansible.builtin.service_facts:
+
+    - name: Assert nginx and fail2ban are enabled and active, and ssh is active
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['services']['nginx.service']['state'] == 'running'
+          - ansible_facts['services']['nginx.service']['status'] == 'enabled'
+          - ansible_facts['services']['fail2ban.service']['state'] == 'running'
+          - ansible_facts['services']['fail2ban.service']['status'] == 'enabled'
+          - ansible_facts['services']['ssh.service']['state'] == 'running'
+
+    - name: Validate nginx configuration
+      ansible.builtin.command:
+        argv:
+          - nginx
+          - -t
+      register: item_nginx_config_test
+      changed_when: false
+
+    - name: Assert nginx configuration is valid
+      ansible.builtin.assert:
+        that:
+          - item_nginx_config_test['rc'] == 0
+
+    - name: Inspect loaded nginx configuration
+      ansible.builtin.command:
+        argv:
+          - nginx
+          - -T
+      register: item_nginx_loaded_config
+      changed_when: false
+
+    - name: Assert named sites and HTTP/HTTPS listeners are loaded
+      ansible.builtin.assert:
+        that:
+          - item_nginx_loaded_config['rc'] == 0
+          - item_nginx_loaded_config['stdout'] is search('test\\.cluster\\.local')
+          - item_nginx_loaded_config['stdout'] is search('ci\\.cluster\\.local')
+          - item_nginx_loaded_config['stdout'] is search('status\\.cluster\\.local')
+          - item_nginx_loaded_config['stdout'] is search('listen 80')
+          - item_nginx_loaded_config['stdout'] is search('listen 443 ssl http2')
+
+    - name: Check HTTP redirects for each named site
+      ansible.builtin.uri:
+        url: "http://127.0.0.1/"
+        headers:
+          Host: "{{ item_site['name'] }}"
+        status_code: 301
+        return_content: false
+      loop:
+        - name: test.cluster.local
+        - name: ci.cluster.local
+        - name: status.cluster.local
+      loop_control:
+        loop_var: item_site
+
+    - name: Check HTTPS responses for each named site
+      ansible.builtin.uri:
+        url: "https://127.0.0.1/"
+        headers:
+          Host: "{{ item_https_site['name'] }}"
+        validate_certs: false
+        status_code: 200
+        return_content: true
+      register: item_https_site_results
+      loop:
+        - name: test.cluster.local
+          content_pattern: test
+        - name: ci.cluster.local
+          content_pattern: ci
+        - name: status.cluster.local
+          content_pattern: status
+      loop_control:
+        loop_var: item_https_site
+
+    - name: Assert each HTTPS response contains its site content
+      ansible.builtin.assert:
+        that:
+          - item_https_result['status'] == 200
+          - item_https_result['content'] is search(item_https_result['item']['content_pattern'], ignorecase=true)
+          - item_https_result['content'] is search('html', ignorecase=true)
+      loop: "{{ item_https_site_results['results'] }}"
+      loop_control:
+        loop_var: item_https_result
+
+    - name: Check site files and certificates
+      ansible.builtin.stat:
+        path: "{{ item_site_file['path'] }}"
+      register: item_site_file_results
+      loop:
+        - path: /opt/server/test/index.html
+          kind: index
+        - path: /opt/server/ci/index.html
+          kind: index
+        - path: /opt/server/status/index.html
+          kind: index
+        - path: /etc/ssl/certs/test.cluster.local.crt
+          kind: certificate
+        - path: /etc/ssl/certs/ci.cluster.local.crt
+          kind: certificate
+        - path: /etc/ssl/certs/status.cluster.local.crt
+          kind: certificate
+      loop_control:
+        loop_var: item_site_file
+
+    - name: Assert site index files and certificates exist
+      ansible.builtin.assert:
+        that:
+          - item_site_file_result['stat']['exists']
+      loop: "{{ item_site_file_results['results'] }}"
+      loop_control:
+        loop_var: item_site_file_result
+
+    - name: Check private key ownership and mode
+      ansible.builtin.stat:
+        path: "{{ item_private_key['path'] }}"
+      register: item_private_key_results
+      loop:
+        - path: /etc/ssl/private/test.cluster.local.key
+        - path: /etc/ssl/private/ci.cluster.local.key
+        - path: /etc/ssl/private/status.cluster.local.key
+      loop_control:
+        loop_var: item_private_key
+
+    - name: Assert private keys are root-owned by ssl-cert with mode 0640
+      ansible.builtin.assert:
+        that:
+          - item_private_key_result['stat']['exists']
+          - item_private_key_result['stat']['pw_name'] == 'root'
+          - item_private_key_result['stat']['gr_name'] == 'ssl-cert'
+          - item_private_key_result['stat']['mode'] == '0640'
+      loop: "{{ item_private_key_results['results'] }}"
+      loop_control:
+        loop_var: item_private_key_result
+
+    - name: Inspect test site certificate subject
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - x509
+          - -in
+          - /etc/ssl/certs/test.cluster.local.crt
+          - -noout
+          - -subject
+      register: item_test_certificate
+      changed_when: false
+
+    - name: Inspect ci site certificate subject
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - x509
+          - -in
+          - /etc/ssl/certs/ci.cluster.local.crt
+          - -noout
+          - -subject
+      register: item_ci_certificate
+      changed_when: false
+
+    - name: Inspect status site certificate subject
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - x509
+          - -in
+          - /etc/ssl/certs/status.cluster.local.crt
+          - -noout
+          - -subject
+      register: item_status_certificate
+      changed_when: false
+
+    - name: Assert certificate subjects match site hostnames
+      ansible.builtin.assert:
+        that:
+          - item_test_certificate['rc'] == 0
+          - item_test_certificate['stdout'] is search('CN\\s*=\\s*test\\.cluster\\.local')
+          - item_ci_certificate['rc'] == 0
+          - item_ci_certificate['stdout'] is search('CN\\s*=\\s*ci\\.cluster\\.local')
+          - item_status_certificate['rc'] == 0
+          - item_status_certificate['stdout'] is search('CN\\s*=\\s*status\\.cluster\\.local')
+
+    - name: Inspect UFW status and rules
+      ansible.builtin.command:
+        argv:
+          - ufw
+          - status
+          - verbose
+      register: item_ufw_status
+      changed_when: false
+
+    - name: Assert UFW is active, denies incoming traffic, and allows required ports
+      ansible.builtin.assert:
+        that:
+          - item_ufw_status['rc'] == 0
+          - item_ufw_status['stdout'] is search('Status: active')
+          - item_ufw_status['stdout'] is search('Default: deny \\(incoming\\)')
+          - item_ufw_status['stdout'] is search('22/tcp\\s+ALLOW')
+          - item_ufw_status['stdout'] is search('80/tcp\\s+ALLOW')
+          - item_ufw_status['stdout'] is search('443/tcp\\s+ALLOW')
+
+    - name: Read SSH hardening configuration
+      ansible.builtin.slurp:
+        src: /etc/ssh/sshd_config
+      register: item_ssh_config
+
+    - name: Assert SSH root login and password authentication are disabled
+      ansible.builtin.assert:
+        that:
+          - (item_ssh_config['content'] | b64decode) is search('(?m)^\\s*PermitRootLogin\\s+no\\s*$')
+          - (item_ssh_config['content'] | b64decode) is search('(?m)^\\s*PasswordAuthentication\\s+no\\s*$')
+
+    - name: Read required sysctl values
+      ansible.builtin.command:
+        argv:
+          - sysctl
+          - "{{ item_sysctl['name'] }}"
+      register: item_sysctl_results
+      changed_when: false
+      loop:
+        - name: net.ipv4.conf.all.rp_filter
+          value: '1'
+        - name: net.ipv4.conf.all.accept_redirects
+          value: '0'
+        - name: net.ipv6.conf.all.disable_ipv6
+          value: '1'
+        - name: net.ipv4.tcp_syncookies
+          value: '1'
+      loop_control:
+        loop_var: item_sysctl
+
+    - name: Assert required sysctl protections are enabled
+      ansible.builtin.assert:
+        that:
+          - item_sysctl_result['rc'] == 0
+          - item_sysctl_result['stdout'] is search(item_sysctl_result['item']['name'] ~ '\\s*=\\s*'
+            ~ item_sysctl_result['item']['value'] ~ '$')
+      loop: "{{ item_sysctl_results['results'] }}"
+      loop_control:
+        loop_var: item_sysctl_result
+
+    - name: Verify required listening ports
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ item_listen_port }}"
+        state: started
+        timeout: 5
+      loop:
+        - 22
+        - 80
+        - 443
+      loop_control:
+        loop_var: item_listen_port

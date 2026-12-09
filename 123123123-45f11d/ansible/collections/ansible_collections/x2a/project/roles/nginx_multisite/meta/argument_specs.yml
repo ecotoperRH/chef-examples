@@ -1,0 +1,61 @@
+---
+argument_specs:
+  main:
+    short_description: Configure a secure nginx multisite HTTPS server
+    description:
+      - Installs nginx, fail2ban, UFW, OpenSSL, and CA certificates.
+      - Configures HTTPS virtual hosts, locally generated development certificates, site content, firewall rules, and SSH and kernel security hardening.
+    options:
+      nginx_multisite_sites:
+        type: dict
+        required: false
+        default:
+          test.cluster.local:
+            document_root: /opt/server/test
+            ssl_enabled: true
+          ci.cluster.local:
+            document_root: /opt/server/ci
+            ssl_enabled: true
+          status.cluster.local:
+            document_root: /opt/server/status
+            ssl_enabled: true
+        description: Site names and document roots to configure.
+        options:
+          document_root:
+            type: str
+            required: true
+            description: Absolute path containing the site's static content.
+          ssl_enabled:
+            type: bool
+            required: true
+            description: Whether to configure HTTPS and generate a certificate.
+      nginx_multisite_ssl_certificate_path:
+        type: str
+        required: false
+        default: /etc/ssl/certs
+        description: Directory for generated site certificates.
+      nginx_multisite_ssl_private_key_path:
+        type: str
+        required: false
+        default: /etc/ssl/private
+        description: Directory for generated site private keys.
+      nginx_multisite_fail2ban_enabled:
+        type: bool
+        required: false
+        default: true
+        description: Whether fail2ban-related security configuration is enabled.
+      nginx_multisite_ufw_enabled:
+        type: bool
+        required: false
+        default: true
+        description: Whether UFW rules and activation should be configured.
+      nginx_multisite_ssh_disable_root:
+        type: bool
+        required: false
+        default: true
+        description: Disable direct SSH root login.
+      nginx_multisite_ssh_password_auth:
+        type: bool
+        required: false
+        default: false
+        description: Whether SSH password authentication is permitted.
