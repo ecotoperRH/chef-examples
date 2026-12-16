@@ -1,0 +1,10 @@
+---
+controller_inventory_sources:
+- name: ab-chef-examples-36a26a_project_inventory
+  inventory: ab-chef-examples-36a26a_inventory
+  organization: Default
+  source: scm
+  source_project: ab-chef-examples-36a26a
+  source_path: ansible/inventory/hosts.yml
+  overwrite: true
+  update_on_launch: true

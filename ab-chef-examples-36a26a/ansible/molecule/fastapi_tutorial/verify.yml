@@ -1,0 +1,271 @@
+---
+# Unsupported pre-flight diagnostics: systemctl status/cat, daemon-reload, journalctl,
+# and detailed process output have no stated expected outcome. HTTP status codes are not
+# specified, and the password-authenticated PostgreSQL check requires an unavailable secret.
+- name: Verify fastapi-tutorial deployment
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Check PostgreSQL service is enabled
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-enabled
+          - postgresql
+      changed_when: false
+      failed_when: false
+      register: postgresql_enabled
+
+    - name: Assert PostgreSQL service is enabled
+      ansible.builtin.assert:
+        that:
+          - postgresql_enabled['stdout'] | trim == 'enabled'
+        fail_msg: PostgreSQL service is not enabled.
+
+    - name: Check PostgreSQL service is active
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - postgresql
+      changed_when: false
+      failed_when: false
+      register: postgresql_active
+
+    - name: Assert PostgreSQL service is active
+      ansible.builtin.assert:
+        that:
+          - postgresql_active['stdout'] | trim == 'active'
+        fail_msg: PostgreSQL service is not active.
+
+    - name: Query PostgreSQL role fastapi
+      ansible.builtin.command:
+        argv:
+          - psql
+          - -d
+          - postgres
+          - -tAc
+          - SELECT rolname FROM pg_roles WHERE rolname = 'fastapi';
+      become: true
+      become_user: postgres
+      changed_when: false
+      register: fastapi_role_query
+
+    - name: Assert PostgreSQL role fastapi exists
+      ansible.builtin.assert:
+        that:
+          - fastapi_role_query['stdout'] | trim == 'fastapi'
+        fail_msg: PostgreSQL role fastapi does not exist.
+
+    - name: Query PostgreSQL database fastapi_db
+      ansible.builtin.command:
+        argv:
+          - psql
+          - -d
+          - postgres
+          - -tAc
+          - SELECT datname FROM pg_database WHERE datname = 'fastapi_db';
+      become: true
+      become_user: postgres
+      changed_when: false
+      register: fastapi_database_query
+
+    - name: Assert PostgreSQL database fastapi_db exists
+      ansible.builtin.assert:
+        that:
+          - fastapi_database_query['stdout'] | trim == 'fastapi_db'
+        fail_msg: PostgreSQL database fastapi_db does not exist.
+
+    - name: Query PostgreSQL database owner
+      ansible.builtin.command:
+        argv:
+          - psql
+          - -d
+          - postgres
+          - -tAc
+          - SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'fastapi_db';
+      become: true
+      become_user: postgres
+      changed_when: false
+      register: fastapi_database_owner_query
+
+    - name: Assert PostgreSQL database is owned by fastapi
+      ansible.builtin.assert:
+        that:
+          - fastapi_database_owner_query['stdout'] | trim == 'fastapi'
+        fail_msg: PostgreSQL database fastapi_db is not owned by fastapi.
+
+    - name: Inspect application files and virtual environment
+      ansible.builtin.stat:
+        path: "{{ item_fastapi_file['path'] }}"
+      loop:
+        - path: /opt/fastapi-tutorial
+          type: directory
+        - path: /opt/fastapi-tutorial/venv
+          type: directory
+        - path: /opt/fastapi-tutorial/venv/bin/python
+          type: executable
+        - path: /opt/fastapi-tutorial/venv/bin/uvicorn
+          type: executable
+        - path: /opt/fastapi-tutorial/requirements.txt
+          type: file
+        - path: /opt/fastapi-tutorial/.env
+          type: file
+        - path: /etc/systemd/system/fastapi-tutorial.service
+          type: file
+      loop_control:
+        loop_var: item_fastapi_file
+      register: fastapi_file_stats
+
+    - name: Assert application files and virtual environment exist
+      ansible.builtin.assert:
+        that:
+          - item_fastapi_file_stat['stat']['exists']
+          - >-
+            (item_fastapi_file_stat['item']['type'] == 'directory' and
+            item_fastapi_file_stat['stat']['isdir']) or
+            (item_fastapi_file_stat['item']['type'] == 'file' and
+            item_fastapi_file_stat['stat']['isreg']) or
+            (item_fastapi_file_stat['item']['type'] == 'executable' and
+            item_fastapi_file_stat['stat']['executable'])
+        fail_msg: A required FastAPI application file or directory is missing or has the wrong type.
+      loop: "{{ fastapi_file_stats['results'] }}"
+      loop_control:
+        loop_var: item_fastapi_file_stat
+
+    - name: Inspect application environment file permissions
+      ansible.builtin.stat:
+        path: /opt/fastapi-tutorial/.env
+      register: fastapi_environment_file
+
+    - name: Assert application environment file ownership and mode
+      ansible.builtin.assert:
+        that:
+          - fastapi_environment_file['stat']['pw_name'] == 'root'
+          - fastapi_environment_file['stat']['gr_name'] == 'root'
+          - fastapi_environment_file['stat']['mode'] == '0600'
+        fail_msg: Application environment file ownership or recommended mode is incorrect.
+
+    - name: Validate PROJECT_NAME environment setting
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -qE
+          - ^PROJECT_NAME="FastAPI Tutorial"$
+          - /opt/fastapi-tutorial/.env
+      changed_when: false
+
+    - name: Validate API_VERSION environment setting
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -qE
+          - ^API_VERSION=1\.0\.0$
+          - /opt/fastapi-tutorial/.env
+      changed_when: false
+
+    - name: Validate DATABASE_URL environment setting without exposing its password
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -qE
+          - ^DATABASE_URL=postgresql://fastapi:.*@localhost/fastapi_db$
+          - /opt/fastapi-tutorial/.env
+      changed_when: false
+
+    - name: Read fastapi-tutorial systemd unit
+      ansible.builtin.slurp:
+        src: /etc/systemd/system/fastapi-tutorial.service
+      register: fastapi_systemd_unit
+
+    - name: Assert fastapi-tutorial systemd unit settings
+      ansible.builtin.assert:
+        that:
+          - "'WorkingDirectory=/opt/fastapi-tutorial' in (fastapi_systemd_unit['content'] | b64decode)"
+          - >-
+            'Environment="PATH=/opt/fastapi-tutorial/venv/bin"' in
+            (fastapi_systemd_unit['content'] | b64decode)
+          - >-
+            'ExecStart=/opt/fastapi-tutorial/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000' in
+            (fastapi_systemd_unit['content'] | b64decode)
+          - "'After=network.target postgresql.service' in (fastapi_systemd_unit['content'] | b64decode)"
+          - "'Restart=always' in (fastapi_systemd_unit['content'] | b64decode)"
+        fail_msg: fastapi-tutorial systemd unit does not contain the required settings.
+
+    - name: Check fastapi-tutorial service is enabled
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-enabled
+          - fastapi-tutorial
+      changed_when: false
+      failed_when: false
+      register: fastapi_service_enabled
+
+    - name: Assert fastapi-tutorial service is enabled
+      ansible.builtin.assert:
+        that:
+          - fastapi_service_enabled['stdout'] | trim == 'enabled'
+        fail_msg: fastapi-tutorial service is not enabled.
+
+    - name: Check fastapi-tutorial service is active
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - fastapi-tutorial
+      changed_when: false
+      failed_when: false
+      register: fastapi_service_active
+
+    - name: Assert fastapi-tutorial service is active
+      ansible.builtin.assert:
+        that:
+          - fastapi_service_active['stdout'] | trim == 'active'
+        fail_msg: fastapi-tutorial service is not active.
+
+    - name: Check uvicorn application process
+      ansible.builtin.command:
+        argv:
+          - ps
+          - -ef
+      changed_when: false
+      register: fastapi_processes
+
+    - name: Assert uvicorn application process is present
+      ansible.builtin.assert:
+        that:
+          - fastapi_processes['stdout'] is search('uvicorn app\\.main:app --host 0\\.0\\.0\\.0 --port 8000')
+        fail_msg: Expected uvicorn application process is not present.
+
+    - name: Check fastapi-tutorial main process identifier
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - -p
+          - MainPID
+          - --value
+          - fastapi-tutorial
+      changed_when: false
+      register: fastapi_main_pid
+
+    - name: Assert fastapi-tutorial main process identifier is positive
+      ansible.builtin.assert:
+        that:
+          - fastapi_main_pid['stdout'] | trim | int > 0
+        fail_msg: fastapi-tutorial does not have a running main process.
+
+    - name: Wait for FastAPI TCP endpoint
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 8000
+        state: started
+        timeout: 5
+
+    - name: Wait for PostgreSQL TCP endpoint
+      ansible.builtin.wait_for:
+        host: localhost
+        port: 5432
+        state: started
+        timeout: 5

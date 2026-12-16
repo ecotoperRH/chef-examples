@@ -1,0 +1,66 @@
+---
+argument_specs:
+  main:
+    short_description: Install and configure the FastAPI tutorial application with PostgreSQL
+    description:
+      - Deploys the FastAPI/Uvicorn tutorial application and provisions its local PostgreSQL database.
+    options:
+      fastapi_tutorial_secure_logging:
+        type: bool
+        required: false
+        default: true
+        description: Controls redaction of tasks that process the database password.
+      fastapi_tutorial_app_directory:
+        type: str
+        required: false
+        default: /opt/fastapi-tutorial
+        description: Directory where the application repository is deployed.
+      fastapi_tutorial_repository:
+        type: str
+        required: false
+        default: https://github.com/dibanez/fastapi_tutorial.git
+        description: Git repository containing the FastAPI application.
+      fastapi_tutorial_revision:
+        type: str
+        required: false
+        default: main
+        description: Git revision to deploy.
+      fastapi_tutorial_venv_directory:
+        type: str
+        required: false
+        default: /opt/fastapi-tutorial/venv
+        description: Directory for the application's Python virtual environment.
+      fastapi_tutorial_database_name:
+        type: str
+        required: false
+        default: fastapi_db
+        description: Name of the local PostgreSQL database.
+      fastapi_tutorial_database_user:
+        type: str
+        required: false
+        default: fastapi
+        description: PostgreSQL role used by the application.
+      fastapi_tutorial_database_host:
+        type: str
+        required: false
+        default: localhost
+        description: PostgreSQL host embedded in the application connection URL.
+      fastapi_tutorial_database_port:
+        type: int
+        required: false
+        default: 5432
+        description: PostgreSQL TCP port embedded in the application connection URL.
+      fastapi_tutorial_service_name:
+        type: str
+        required: false
+        default: fastapi-tutorial
+        description: Name of the FastAPI system service.
+      fastapi_tutorial_app_port:
+        type: int
+        required: false
+        default: 8000
+        description: TCP port on which Uvicorn listens.
+      fastapi_db_password:
+        type: str
+        required: false
+        description: Password injected by the AAP FastAPI database credential for database provisioning and application connectivity.
