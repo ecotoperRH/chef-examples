@@ -1,0 +1,330 @@
+---
+# Unsupported diagnostics with no stated expected outcome: sysctl value output, stat ownership/mode output,
+# certificate dates, log tails, the full UFW verbose output, nginx journal output, and filesystem capacity.
+- name: Verify nginx multisite deployment
+  hosts: all
+  gather_facts: false
+  vars:
+    nginx_multisite_packages:
+      - nginx
+      - fail2ban
+      - ufw
+      - openssl
+      - ca-certificates
+    nginx_multisite_paths:
+      - /opt/server/test
+      - /opt/server/test/index.html
+      - /etc/ssl/certs/test.cluster.local.crt
+      - /etc/ssl/private/test.cluster.local.key
+      - /opt/server/ci
+      - /opt/server/ci/index.html
+      - /etc/ssl/certs/ci.cluster.local.crt
+      - /etc/ssl/private/ci.cluster.local.key
+      - /opt/server/status
+      - /opt/server/status/index.html
+      - /etc/ssl/certs/status.cluster.local.crt
+      - /etc/ssl/private/status.cluster.local.key
+  tasks:
+    - name: Gather installed package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Assert pre-flight packages are installed
+      ansible.builtin.assert:
+        that:
+          - item_nginx_multisite in ansible_facts['packages']
+        fail_msg: Required pre-flight package is not installed.
+      loop: "{{ nginx_multisite_packages }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Check pre-flight service status commands
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - status
+          - "{{ item_nginx_multisite }}"
+          - --no-pager
+      changed_when: false
+      failed_when: false
+      register: nginx_multisite_service_status
+      loop:
+        - nginx
+        - fail2ban
+        - ssh
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert pre-flight services are active
+      ansible.builtin.assert:
+        that:
+          - item_nginx_multisite['rc'] == 0
+        fail_msg: A pre-flight service status command failed.
+      loop: "{{ nginx_multisite_service_status['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Check nginx configuration syntax
+      ansible.builtin.command:
+        argv:
+          - nginx
+          - -t
+      changed_when: false
+      register: nginx_multisite_nginx_test
+
+    - name: Assert nginx configuration syntax is valid
+      ansible.builtin.assert:
+        that:
+          - nginx_multisite_nginx_test['rc'] == 0
+        fail_msg: Nginx configuration syntax validation failed.
+
+    - name: Gather nginx listening sockets
+      ansible.builtin.command:
+        argv:
+          - ss
+          - -tlnp
+      changed_when: false
+      register: nginx_multisite_sockets
+
+    - name: Assert nginx HTTP and HTTPS ports are listening
+      ansible.builtin.assert:
+        that:
+          - nginx_multisite_sockets['stdout'] is regex('(?m):(80|443)\\b')
+          - nginx_multisite_sockets['stdout'] is regex('(?m):80\\b')
+          - nginx_multisite_sockets['stdout'] is regex('(?m):443\\b')
+        fail_msg: Nginx is not listening on both pre-flight HTTP and HTTPS ports.
+
+    - name: Check expected nginx configuration directives
+      ansible.builtin.command:
+        argv: "{{ item_nginx_multisite['argv'] }}"
+      changed_when: false
+      failed_when: false
+      register: nginx_multisite_grep_checks
+      loop:
+        - name: nginx main configuration
+          argv:
+            - grep
+            - -E
+            - worker_processes auto|worker_connections 768|keepalive_timeout 65
+            - /etc/nginx/nginx.conf
+        - name: nginx security configuration
+          argv:
+            - grep
+            - -E
+            - server_tokens off|ssl_protocols TLSv1.2 TLSv1.3|client_max_body_size 1k
+            - /etc/nginx/conf.d/security.conf
+        - name: fail2ban timing configuration
+          argv:
+            - grep
+            - -E
+            - bantime = 3600|findtime = 600|maxretry = 3
+            - /etc/fail2ban/jail.local
+        - name: fail2ban enabled jails
+          argv:
+            - grep
+            - -E
+            - ^\[sshd\]|^\[nginx-http-auth\]|^\[nginx-limit-req\]|^\[nginx-botsearch\]
+            - /etc/fail2ban/jail.local
+        - name: SSH authentication hardening
+          argv:
+            - grep
+            - -E
+            - ^PermitRootLogin no$|^PasswordAuthentication no$
+            - /etc/ssh/sshd_config
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert expected configuration directives are present
+      ansible.builtin.assert:
+        that:
+          - item_nginx_multisite['rc'] == 0
+        fail_msg: A pre-flight configuration directive check failed.
+      loop: "{{ nginx_multisite_grep_checks['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Gather UFW rules
+      ansible.builtin.command:
+        argv:
+          - ufw
+          - status
+      changed_when: false
+      register: nginx_multisite_ufw_status
+
+    - name: Assert UFW permits required TCP ports
+      ansible.builtin.assert:
+        that:
+          - nginx_multisite_ufw_status['stdout'] is regex('(?m)22/tcp')
+          - nginx_multisite_ufw_status['stdout'] is regex('(?m)80/tcp')
+          - nginx_multisite_ufw_status['stdout'] is regex('(?m)443/tcp')
+        fail_msg: UFW does not list all required pre-flight TCP ports.
+
+    - name: Check fail2ban status and configured jails
+      ansible.builtin.command:
+        argv:
+          - fail2ban-client
+          - status
+          - "{{ item_nginx_multisite }}"
+      changed_when: false
+      failed_when: false
+      register: nginx_multisite_fail2ban_status
+      loop:
+        - ''
+        - sshd
+        - nginx-http-auth
+        - nginx-limit-req
+        - nginx-botsearch
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert fail2ban status commands succeed
+      ansible.builtin.assert:
+        that:
+          - item_nginx_multisite['rc'] == 0
+        fail_msg: A pre-flight fail2ban status command failed.
+      loop: "{{ nginx_multisite_fail2ban_status['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Check pre-flight files exist
+      ansible.builtin.stat:
+        path: "{{ item_nginx_multisite }}"
+      register: nginx_multisite_file_stats
+      loop: "{{ nginx_multisite_paths }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert pre-flight files exist
+      ansible.builtin.assert:
+        that:
+          - item_nginx_multisite['stat']['exists']
+        fail_msg: A pre-flight file is absent.
+      loop: "{{ nginx_multisite_file_stats['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Check site configuration directives
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -E
+          - "{{ item_nginx_multisite['pattern'] }}"
+          - "{{ item_nginx_multisite['path'] }}"
+      changed_when: false
+      failed_when: false
+      register: nginx_multisite_site_config_checks
+      loop:
+        - name: test site
+          path: /etc/nginx/sites-available/test.cluster.local
+          pattern: server_name test\.cluster\.local|root /opt/server/test|listen 80|listen 443 ssl http2
+        - name: ci site
+          path: /etc/nginx/sites-available/ci.cluster.local
+          pattern: server_name ci\.cluster\.local|root /opt/server/ci|listen 80|listen 443 ssl http2
+        - name: status site
+          path: /etc/nginx/sites-available/status.cluster.local
+          pattern: server_name status\.cluster\.local|root /opt/server/status|listen 80|listen 443 ssl http2
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert site configuration directives are present
+      ansible.builtin.assert:
+        that:
+          - item_nginx_multisite['rc'] == 0
+        fail_msg: A pre-flight site configuration directive check failed.
+      loop: "{{ nginx_multisite_site_config_checks['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Check certificate subjects
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - x509
+          - -in
+          - "{{ item_nginx_multisite['certificate'] }}"
+          - -noout
+          - -subject
+      changed_when: false
+      register: nginx_multisite_certificate_subjects
+      loop:
+        - certificate: /etc/ssl/certs/test.cluster.local.crt
+          common_name: test.cluster.local
+        - certificate: /etc/ssl/certs/ci.cluster.local.crt
+          common_name: ci.cluster.local
+        - certificate: /etc/ssl/certs/status.cluster.local.crt
+          common_name: status.cluster.local
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert certificate subjects contain expected common names
+      ansible.builtin.assert:
+        that:
+          - item_nginx_multisite['stdout'] is search('CN = ' ~ item_nginx_multisite['item']['common_name'])
+        fail_msg: A certificate subject does not contain its pre-flight common name.
+      loop: "{{ nginx_multisite_certificate_subjects['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Check HTTP to HTTPS redirects
+      ansible.builtin.uri:
+        url: http://127.0.0.1/
+        method: HEAD
+        headers:
+          Host: "{{ item_nginx_multisite }}"
+        status_code: 301
+        return_content: false
+      register: nginx_multisite_http_redirects
+      loop:
+        - test.cluster.local
+        - ci.cluster.local
+        - status.cluster.local
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert HTTP redirects have expected locations
+      ansible.builtin.assert:
+        that:
+          - item_nginx_multisite['location'] == 'https://' ~ item_nginx_multisite['item'] ~ '/'
+        fail_msg: An HTTP virtual host does not redirect to its expected HTTPS URL.
+      loop: "{{ nginx_multisite_http_redirects['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Check HTTPS virtual host responses
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -ksSI
+          - --resolve
+          - "{{ item_nginx_multisite }}:443:127.0.0.1"
+          - "https://{{ item_nginx_multisite }}/"
+      changed_when: false
+      failed_when: false
+      register: nginx_multisite_https_checks
+      loop:
+        - test.cluster.local
+        - ci.cluster.local
+        - status.cluster.local
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert HTTPS virtual hosts return HTTP 200
+      ansible.builtin.assert:
+        that:
+          - item_nginx_multisite['rc'] == 0
+          - item_nginx_multisite['stdout'] is regex('(?m)^HTTP/.* 200')
+        fail_msg: An HTTPS virtual host did not return the pre-flight HTTP 200 response.
+      loop: "{{ nginx_multisite_https_checks['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Check default nginx site is absent
+      ansible.builtin.stat:
+        path: /etc/nginx/sites-enabled/default
+      register: nginx_multisite_default_site
+
+    - name: Assert default nginx site is absent
+      ansible.builtin.assert:
+        that:
+          - not nginx_multisite_default_site['stat']['exists']
+        fail_msg: The default nginx site is present.

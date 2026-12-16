@@ -1,0 +1,4 @@
+---
+controller_inventories:
+- name: ab-chef-examples-36a26a_inventory
+  organization: Default

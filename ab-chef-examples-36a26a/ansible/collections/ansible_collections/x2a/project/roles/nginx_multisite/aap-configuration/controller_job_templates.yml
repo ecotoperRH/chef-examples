@@ -1,0 +1,9 @@
+---
+controller_templates:
+- name: ab-chef-examples-36a26a_nginx_multisite
+  organization: Default
+  project: ab-chef-examples-36a26a
+  job_type: run
+  playbook: ansible/run_nginx_multisite.yml
+  inventory: ab-chef-examples-36a26a_inventory
+  prevent_instance_group_fallback: false

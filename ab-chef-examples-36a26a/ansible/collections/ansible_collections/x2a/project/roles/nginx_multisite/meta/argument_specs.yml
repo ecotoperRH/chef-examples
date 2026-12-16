@@ -1,0 +1,60 @@
+---
+argument_specs:
+  main:
+    short_description: Configure NGINX with SSL-enabled static virtual hosts
+    description:
+      - Installs NGINX and configures hardened TLS virtual hosts, host security, and static content.
+    options:
+      nginx_multisite_sites:
+        type: dict
+        required: false
+        default:
+          test.cluster.local:
+            document_root: /opt/server/test
+            ssl_enabled: true
+          ci.cluster.local:
+            document_root: /opt/server/ci
+            ssl_enabled: true
+          status.cluster.local:
+            document_root: /opt/server/status
+            ssl_enabled: true
+        description: Mapping of virtual-host names to static site configuration.
+        options:
+          document_root:
+            type: str
+            required: true
+            description: Absolute directory containing the site's static content.
+          ssl_enabled:
+            type: bool
+            required: true
+            description: Whether to generate and configure a TLS virtual host.
+      nginx_multisite_certificate_path:
+        type: str
+        required: false
+        default: /etc/ssl/certs
+        description: Directory used for generated TLS certificates.
+      nginx_multisite_private_key_path:
+        type: str
+        required: false
+        default: /etc/ssl/private
+        description: Directory used for generated TLS private keys.
+      nginx_multisite_fail2ban_enabled:
+        type: bool
+        required: false
+        default: true
+        description: Whether Fail2ban should be enabled.
+      nginx_multisite_ufw_enabled:
+        type: bool
+        required: false
+        default: true
+        description: Whether UFW firewall rules should be configured.
+      nginx_multisite_disable_ssh_root:
+        type: bool
+        required: false
+        default: true
+        description: Whether SSH root login is disabled.
+      nginx_multisite_ssh_password_auth:
+        type: bool
+        required: false
+        default: false
+        description: Whether SSH password authentication is enabled.

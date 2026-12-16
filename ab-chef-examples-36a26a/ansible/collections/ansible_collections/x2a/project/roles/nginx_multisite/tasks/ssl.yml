@@ -1,0 +1,68 @@
+---
+- name: Install TLS packages
+  ansible.builtin.package:
+    name:
+      - openssl
+      - ca-certificates
+    state: present
+
+- name: Create TLS private key group
+  ansible.builtin.group:
+    name: ssl-cert
+    state: present
+
+- name: Create TLS certificate directory
+  ansible.builtin.file:
+    path: "{{ nginx_multisite_certificate_path }}" # noqa: R114 - path from role default, not user input
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create TLS private key directory
+  ansible.builtin.file:
+    path: "{{ nginx_multisite_private_key_path }}" # noqa: R114 - path from role default, not user input
+    state: directory
+    owner: root
+    group: ssl-cert
+    mode: "0710"
+
+- name: Check for existing TLS certificates
+  ansible.builtin.stat:
+    path: "{{ nginx_multisite_certificate_path }}/{{ item_nginx_multisite_site['key'] }}.crt" # noqa: R114 - path from role defaults and sites dict, not user input
+  when: item_nginx_multisite_site['value']['ssl_enabled']
+  loop: "{{ nginx_multisite_sites | dict2items }}"
+  loop_control:
+    loop_var: item_nginx_multisite_site
+  register: nginx_multisite_certificate_stats
+
+- name: Check for existing TLS private keys
+  ansible.builtin.stat:
+    path: "{{ nginx_multisite_private_key_path }}/{{ item_nginx_multisite_site['key'] }}.key" # noqa: R114 - path from role defaults and sites dict, not user input
+  when: item_nginx_multisite_site['value']['ssl_enabled']
+  loop: "{{ nginx_multisite_sites | dict2items }}"
+  loop_control:
+    loop_var: item_nginx_multisite_site
+  register: nginx_multisite_key_stats
+
+- name: Generate self-signed TLS certificates # noqa: R101 - command values derive from role defaults and the controlled sites dictionary
+  ansible.builtin.shell:
+    cmd: |
+      openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+        -keyout {{ nginx_multisite_private_key_path }}/{{ item_nginx_multisite_site['key'] }}.key \
+        -out {{ nginx_multisite_certificate_path }}/{{ item_nginx_multisite_site['key'] }}.crt \
+        -subj "/C=US/ST=Example/L=Example/O=Example Org/OU=IT/CN={{ item_nginx_multisite_site['key'] }}/emailAddress=admin@example.com"
+      chmod 0640 {{ nginx_multisite_private_key_path }}/{{ item_nginx_multisite_site['key'] }}.key
+      chown root:ssl-cert {{ nginx_multisite_private_key_path }}/{{ item_nginx_multisite_site['key'] }}.key
+    executable: /bin/sh
+  when:
+    - item_nginx_multisite_site['value']['ssl_enabled']
+    - >- # noqa: L039 - certificate and key stats are registered by the preceding stat tasks
+      not nginx_multisite_certificate_stats.results[ansible_loop.index0]['stat']['exists']
+      or not nginx_multisite_key_stats.results[ansible_loop.index0]['stat']['exists']
+  changed_when: true
+  loop: "{{ nginx_multisite_sites | dict2items }}"
+  loop_control:
+    loop_var: item_nginx_multisite_site
+    extended: true
+  notify: Reload NGINX
