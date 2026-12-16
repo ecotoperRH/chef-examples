@@ -1,0 +1,224 @@
+---
+# Unsupported pre-flight diagnostics with no stated compliant result: Git remote/revision
+# inspection; environment-file metadata/content inspection; unit display; listener,
+# HTTP, journal, resource, and filesystem-capacity diagnostics.
+- name: Verify fastapi-tutorial deployment
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Gather installed package facts for required-package check
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Assert required packages are installed
+      ansible.builtin.assert:
+        that:
+          - item_fastapi_package in ansible_facts['packages']
+        fail_msg: Required package is not installed.
+      loop:
+        - python3
+        - python3-pip
+        - python3-venv
+        - git
+        - postgresql
+        - postgresql-contrib
+        - libpq-dev
+      loop_control:
+        loop_var: item_fastapi_package
+
+    - name: Inspect required application paths
+      ansible.builtin.stat:
+        path: "{{ item_fastapi_path['path'] }}"
+      register: fastapi_required_paths
+      loop:
+        - path: /opt/fastapi-tutorial
+          type: directory
+        - path: /opt/fastapi-tutorial/venv
+          type: directory
+        - path: /opt/fastapi-tutorial/requirements.txt
+          type: file
+      loop_control:
+        loop_var: item_fastapi_path
+
+    - name: Assert required application paths exist with expected types
+      ansible.builtin.assert:
+        that:
+          - item_fastapi_result['stat']['exists']
+          - >-
+            (item_fastapi_result['item']['type'] == 'directory' and
+            item_fastapi_result['stat']['isdir']) or
+            (item_fastapi_result['item']['type'] == 'file' and
+            item_fastapi_result['stat']['isreg'])
+        fail_msg: Required application path is missing or has an unexpected type.
+      loop: "{{ fastapi_required_paths['results'] }}"
+      loop_control:
+        loop_var: item_fastapi_result
+
+    - name: Check PostgreSQL service is enabled
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-enabled
+          - postgresql
+      register: fastapi_postgresql_enabled
+      changed_when: false
+
+    - name: Assert PostgreSQL service is enabled
+      ansible.builtin.assert:
+        that:
+          - fastapi_postgresql_enabled['rc'] == 0
+        fail_msg: PostgreSQL service is not enabled.
+
+    - name: Check PostgreSQL service is active
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - postgresql
+      register: fastapi_postgresql_active
+      changed_when: false
+
+    - name: Assert PostgreSQL service is active
+      ansible.builtin.assert:
+        that:
+          - fastapi_postgresql_active['rc'] == 0
+        fail_msg: PostgreSQL service is not active.
+
+    - name: Check for PostgreSQL processes
+      ansible.builtin.command:
+        argv:
+          - pgrep
+          - -a
+          - postgres
+      register: fastapi_postgresql_processes
+      changed_when: false
+
+    - name: Assert PostgreSQL process exists
+      ansible.builtin.assert:
+        that:
+          - fastapi_postgresql_processes['rc'] == 0
+        fail_msg: No PostgreSQL process is running.
+
+    - name: Check PostgreSQL role exists
+      ansible.builtin.command:
+        argv:
+          - psql
+          - -d
+          - postgres
+          - -tAc
+          - "SELECT 1 FROM pg_roles WHERE rolname = 'fastapi';"
+      become: true
+      become_user: postgres
+      register: fastapi_role_query
+      changed_when: false
+
+    - name: Assert PostgreSQL role exists
+      ansible.builtin.assert:
+        that:
+          - fastapi_role_query['rc'] == 0
+          - fastapi_role_query['stdout'] | trim == '1'
+        fail_msg: PostgreSQL role fastapi does not exist.
+
+    - name: Check PostgreSQL database exists
+      ansible.builtin.command:
+        argv:
+          - psql
+          - -d
+          - postgres
+          - -tAc
+          - "SELECT 1 FROM pg_database WHERE datname = 'fastapi_db';"
+      become: true
+      become_user: postgres
+      register: fastapi_database_query
+      changed_when: false
+
+    - name: Assert PostgreSQL database exists
+      ansible.builtin.assert:
+        that:
+          - fastapi_database_query['rc'] == 0
+          - fastapi_database_query['stdout'] | trim == '1'
+        fail_msg: PostgreSQL database fastapi_db does not exist.
+
+    - name: Check PostgreSQL database owner
+      ansible.builtin.command:
+        argv:
+          - psql
+          - -d
+          - postgres
+          - -tAc
+          - "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'fastapi_db';"
+      become: true
+      become_user: postgres
+      register: fastapi_database_owner_query
+      changed_when: false
+
+    - name: Assert PostgreSQL database owner is fastapi
+      ansible.builtin.assert:
+        that:
+          - fastapi_database_owner_query['rc'] == 0
+          - fastapi_database_owner_query['stdout'] | trim == 'fastapi'
+        fail_msg: PostgreSQL database fastapi_db is not owned by fastapi.
+
+    - name: Check fastapi_db is connectable locally
+      ansible.builtin.command:
+        argv:
+          - psql
+          - -d
+          - fastapi_db
+          - -c
+          - "SELECT current_database(), current_user;"
+      become: true
+      become_user: postgres
+      register: fastapi_database_connection
+      changed_when: false
+
+    - name: Assert fastapi_db is connectable locally
+      ansible.builtin.assert:
+        that:
+          - fastapi_database_connection['rc'] == 0
+        fail_msg: PostgreSQL database fastapi_db is not connectable locally.
+
+    - name: Validate fastapi-tutorial systemd unit
+      ansible.builtin.command:
+        argv:
+          - systemd-analyze
+          - verify
+          - /etc/systemd/system/fastapi-tutorial.service
+      register: fastapi_unit_validation
+      changed_when: false
+
+    - name: Assert fastapi-tutorial systemd unit is valid
+      ansible.builtin.assert:
+        that:
+          - fastapi_unit_validation['rc'] == 0
+        fail_msg: fastapi-tutorial systemd unit validation failed.
+
+    - name: Check fastapi-tutorial service is enabled
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-enabled
+          - fastapi-tutorial
+      register: fastapi_service_enabled
+      changed_when: false
+
+    - name: Assert fastapi-tutorial service is enabled
+      ansible.builtin.assert:
+        that:
+          - fastapi_service_enabled['rc'] == 0
+        fail_msg: fastapi-tutorial service is not enabled.
+
+    - name: Check fastapi-tutorial service is active
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - fastapi-tutorial
+      register: fastapi_service_active
+      changed_when: false
+
+    - name: Assert fastapi-tutorial service is active
+      ansible.builtin.assert:
+        that:
+          - fastapi_service_active['rc'] == 0
+        fail_msg: fastapi-tutorial service is not active.

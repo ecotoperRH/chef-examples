@@ -1,0 +1,12 @@
+---
+controller_projects:
+- name: aa-chef-examples-71060b
+  organization: Default
+  scm_type: git
+  scm_url: https://github.com/ecotoperRH/chef-examples.git
+  scm_branch: demo-161226
+  scm_update_on_launch: true
+  scm_clean: true
+  scm_delete_on_update: true
+  update_project: true
+  wait: true

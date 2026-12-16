@@ -1,0 +1,11 @@
+---
+controller_templates:
+- name: aa-chef-examples-71060b_fastapi_tutorial
+  organization: Default
+  project: aa-chef-examples-71060b
+  job_type: run
+  playbook: ansible/run_fastapi_tutorial.yml
+  inventory: aa-chef-examples-71060b_inventory
+  prevent_instance_group_fallback: false
+  credentials:
+  - PostgreSQL FastAPI Role Password - fastapi_tutorial
