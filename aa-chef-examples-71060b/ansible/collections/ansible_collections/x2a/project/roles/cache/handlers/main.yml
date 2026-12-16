@@ -1,0 +1,10 @@
+---
+- name: Restart Memcached
+  ansible.builtin.service:
+    name: memcached
+    state: restarted
+
+- name: Restart Redis 6379
+  ansible.builtin.service:
+    name: redis@6379
+    state: restarted

@@ -1,0 +1,290 @@
+---
+# Unsupported: authenticated Redis checks need an externally supplied secret; INFO, unit/log/resource diagnostics,
+# vendor-service probes, and packaging-dependent Memcached process settings state no assertable expected outcome.
+- name: Verify cache services
+  hosts: all
+  gather_facts: true
+  tasks:
+    - name: Check Memcached systemd service status
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - "{{ item_cache['action'] }}"
+          - memcached
+      changed_when: false
+      failed_when: false
+      register: memcached_systemd_checks
+      loop:
+        - action: status
+        - action: is-enabled
+        - action: is-active
+      loop_control:
+        loop_var: item_cache
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Assert Memcached systemd service is healthy
+      ansible.builtin.assert:
+        that:
+          - item_cache['rc'] == 0
+        fail_msg: Memcached systemd status check failed.
+      loop: "{{ memcached_systemd_checks['results'] }}"
+      loop_control:
+        loop_var: item_cache
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Check Memcached process is running
+      ansible.builtin.command:
+        argv:
+          - pgrep
+          - -a
+          - memcached
+      changed_when: false
+      failed_when: false
+      register: memcached_process_check
+
+    - name: Assert Memcached process is running
+      ansible.builtin.assert:
+        that:
+          - memcached_process_check['rc'] == 0
+        fail_msg: Memcached process is not running.
+
+    - name: Check Memcached TCP and UDP listeners
+      ansible.builtin.command:
+        argv: "{{ item_cache['argv'] }}"
+      changed_when: false
+      register: memcached_listener_checks
+      loop:
+        - argv:
+            - ss
+            - -ltnp
+        - argv:
+            - ss
+            - -lunp
+      loop_control:
+        loop_var: item_cache
+
+    - name: Assert Memcached listens on TCP and UDP port 11211
+      ansible.builtin.assert:
+        that:
+          - "':11211' in item_cache['stdout']"
+        fail_msg: Memcached is not listening on the expected port.
+      loop: "{{ memcached_listener_checks['results'] }}"
+      loop_control:
+        loop_var: item_cache
+
+    - name: Check Memcached listens on all IPv4 interfaces
+      ansible.builtin.command:
+        argv:
+          - ss
+          - -ltnp
+      changed_when: false
+      register: memcached_ipv4_listener_check
+
+    - name: Assert Memcached listens on 0.0.0.0 port 11211
+      ansible.builtin.assert:
+        that:
+          - "'0.0.0.0:11211' in memcached_ipv4_listener_check['stdout']"
+        fail_msg: Memcached is not listening on 0.0.0.0 port 11211.
+
+    - name: Check Memcached TCP endpoint
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 11211
+        state: started
+        timeout: 3
+
+    - name: Check Memcached protocol health
+      ansible.builtin.command:
+        argv:
+          - nc
+          - -w
+          - "3"
+          - 127.0.0.1
+          - "11211"
+        stdin: "version\r\nstats\r\nquit\r\n"
+      changed_when: false
+      register: memcached_protocol_check
+
+    - name: Assert Memcached protocol returns statistics and terminates
+      ansible.builtin.assert:
+        that:
+          - "'STAT' in memcached_protocol_check['stdout']"
+          - "'END' in memcached_protocol_check['stdout']"
+        fail_msg: Memcached protocol health check did not return STAT lines and END.
+
+    - name: Check Redis systemd service status
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - "{{ item_cache['action'] }}"
+          - redis@6379
+      changed_when: false
+      failed_when: false
+      register: redis_systemd_checks
+      loop:
+        - action: status
+        - action: is-enabled
+        - action: is-active
+      loop_control:
+        loop_var: item_cache
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Assert Redis systemd service is healthy
+      ansible.builtin.assert:
+        that:
+          - item_cache['rc'] == 0
+        fail_msg: Redis systemd status check failed.
+      loop: "{{ redis_systemd_checks['results'] }}"
+      loop_control:
+        loop_var: item_cache
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Check Redis process is running
+      ansible.builtin.command:
+        argv:
+          - pgrep
+          - -a
+          - redis-server
+      changed_when: false
+      failed_when: false
+      register: redis_process_check
+
+    - name: Assert Redis process is running
+      ansible.builtin.assert:
+        that:
+          - redis_process_check['rc'] == 0
+        fail_msg: Redis process is not running.
+
+    - name: Check Redis TCP listener
+      ansible.builtin.command:
+        argv:
+          - ss
+          - -ltnp
+      changed_when: false
+      register: redis_listener_check
+
+    - name: Assert Redis listens on TCP port 6379
+      ansible.builtin.assert:
+        that:
+          - "':6379' in redis_listener_check['stdout']"
+        fail_msg: Redis is not listening on TCP port 6379.
+
+    - name: Check Redis TCP endpoint
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 6379
+        state: started
+        timeout: 3
+
+    - name: Check unauthenticated Redis access is denied
+      ansible.builtin.command:
+        argv:
+          - redis-cli
+          - -h
+          - 127.0.0.1
+          - -p
+          - "6379"
+          - PING
+      changed_when: false
+      register: redis_unauthenticated_ping
+
+    - name: Assert unauthenticated Redis access requires authentication
+      ansible.builtin.assert:
+        that:
+          - "'NOAUTH Authentication required.' in redis_unauthenticated_ping['stdout']"
+        fail_msg: Redis accepted unauthenticated PING requests.
+
+    - name: Check required Redis directories and configuration file
+      ansible.builtin.stat:
+        path: "{{ item_cache['path'] }}"
+      register: redis_path_checks
+      loop:
+        - path: /var/log/redis
+          type: directory
+        - path: /etc/redis
+          type: directory
+        - path: /var/lib/redis
+          type: directory
+        - path: /var/run/redis/6379
+          type: directory
+        - path: /etc/redis/6379.conf
+          type: file
+      loop_control:
+        loop_var: item_cache
+
+    - name: Assert required Redis directories and configuration file exist
+      ansible.builtin.assert:
+        that:
+          - item_cache['stat']['exists']
+          - item_cache['stat']['isdir'] if item_cache['item']['type'] == 'directory' else item_cache['stat']['isreg']
+        fail_msg: A required Redis path is missing or has the wrong type.
+      loop: "{{ redis_path_checks['results'] }}"
+      loop_control:
+        loop_var: item_cache
+
+    - name: Check Redis configuration directives
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -qE
+          - "{{ item_cache['pattern'] }}"
+          - /etc/redis/6379.conf
+      changed_when: false
+      failed_when: false
+      register: redis_configuration_checks
+      loop:
+        - pattern: '^port 6379$'
+        - pattern: '^requirepass '
+        - pattern: '^dir /var/lib/redis$'
+        - pattern: '^databases 16$'
+        - pattern: '^maxclients 10000$'
+        - pattern: '^save 900 1$'
+        - pattern: '^save 300 10$'
+        - pattern: '^save 60 10000$'
+      loop_control:
+        loop_var: item_cache
+
+    - name: Assert Redis configuration directives are present
+      ansible.builtin.assert:
+        that:
+          - item_cache['rc'] == 0
+        fail_msg: A required Redis configuration directive is absent.
+      loop: "{{ redis_configuration_checks['results'] }}"
+      loop_control:
+        loop_var: item_cache
+
+    - name: Check removed Redis replication directives are absent
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -qE
+          - '^(replica-serve-stale-data|replica-read-only|repl-ping-replica-period|client-output-buffer-limit|replica-priority)'
+          - /etc/redis/6379.conf
+      changed_when: false
+      failed_when: false
+      register: redis_removed_directives_check
+
+    - name: Assert removed Redis replication directives are absent
+      ansible.builtin.assert:
+        that:
+          - redis_removed_directives_check['rc'] == 1
+        fail_msg: A removed Redis replication directive is present.
+
+    - name: Gather service facts for vendor Redis checks
+      ansible.builtin.service_facts:
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Assert applicable vendor Redis services are disabled and inactive
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['services'][item_cache]['status'] == 'disabled'
+          - ansible_facts['services'][item_cache]['state'] != 'running'
+        fail_msg: An applicable vendor Redis service is enabled or active.
+      loop:
+        - redis-server.service
+        - redis.service
+      loop_control:
+        loop_var: item_cache
+      when:
+        - ansible_service_mgr == 'systemd'
+        - item_cache in ansible_facts['services']

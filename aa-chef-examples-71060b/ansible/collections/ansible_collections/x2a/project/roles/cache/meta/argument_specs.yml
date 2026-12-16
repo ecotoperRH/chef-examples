@@ -1,0 +1,145 @@
+---
+argument_specs:
+  main:
+    short_description: Configure Memcached and a standalone Redis cache instance
+    description:
+      - Installs and configures the Memcached service and a Redis 6379 instance.
+      - Redis is configured through the approved eloy.redis collection.
+    options:
+      requirepass:
+        type: str
+        required: true
+        description: Redis authentication password supplied by the AAP credential.
+      cache_secure_logging:
+        type: bool
+        required: false
+        default: true
+        description: Hide output from tasks that process the Redis password.
+      cache_memcached_memory_mb:
+        type: int
+        required: false
+        default: 64
+        description: Memory allocated to Memcached in megabytes.
+      cache_memcached_port:
+        type: int
+        required: false
+        default: 11211
+        description: Memcached TCP listener port.
+      cache_memcached_udp_port:
+        type: int
+        required: false
+        default: 11211
+        description: Memcached UDP listener port.
+      cache_memcached_listen:
+        type: str
+        required: false
+        default: 0.0.0.0
+        description: Memcached listen address.
+      cache_memcached_max_connections:
+        type: int
+        required: false
+        default: 1024
+        description: Maximum simultaneous Memcached connections.
+      cache_memcached_max_object_size:
+        type: str
+        required: false
+        default: 1m
+        description: Maximum Memcached object size.
+      cache_memcached_ulimit:
+        type: int
+        required: false
+        default: 1024
+        description: Memcached file descriptor limit target.
+      cache_memcached_extra_cli_options:
+        type: list
+        elements: str
+        required: false
+        default: []
+        description: Additional Memcached command-line options.
+      cache_redis_install_method:
+        type: str
+        required: false
+        default: source
+        description: Redis installation method passed to the approved Redis role.
+      cache_redis_version:
+        type: str
+        required: false
+        default: 3.2.11
+        description: Redis version passed to the approved Redis role.
+      cache_redis_port:
+        type: int
+        required: false
+        default: 6379
+        description: Redis TCP listener port.
+      cache_redis_config_file:
+        type: str
+        required: false
+        default: /etc/redis/6379.conf
+        description: Path to the Redis instance configuration file.
+      cache_redis_data_dir:
+        type: str
+        required: false
+        default: /var/lib/redis
+        description: Redis persistence data directory.
+      cache_redis_log_dir:
+        type: str
+        required: false
+        default: /var/log/redis
+        description: Redis log directory.
+      cache_redis_pid_dir:
+        type: str
+        required: false
+        default: /var/run/redis/6379
+        description: Redis instance PID directory.
+      cache_redis_rdb_enabled:
+        type: bool
+        required: false
+        default: true
+        description: Enable Redis RDB persistence.
+      cache_redis_aof_enabled:
+        type: bool
+        required: false
+        default: false
+        description: Enable Redis append-only-file persistence.
+      cache_redis_replication_enabled:
+        type: bool
+        required: false
+        default: false
+        description: Enable Redis replication.
+      cache_redis_cluster_enabled:
+        type: bool
+        required: false
+        default: false
+        description: Enable Redis cluster mode.
+      cache_redis_sentinel_enabled:
+        type: bool
+        required: false
+        default: false
+        description: Enable Redis Sentinel mode.
+      cache_redis_databases:
+        type: int
+        required: false
+        default: 16
+        description: Number of configured Redis logical databases.
+      cache_redis_maxclients:
+        type: int
+        required: false
+        default: 10000
+        description: Maximum Redis client connections.
+      cache_redis_rdb_saves:
+        type: list
+        elements: str
+        required: false
+        default:
+          - 900 1
+          - 300 10
+          - 60 10000
+        description: Redis RDB snapshot save schedules.
+      cache_redis_vendor_service_names:
+        type: list
+        elements: str
+        required: false
+        default:
+          - redis-server
+          - redis
+        description: Vendor Redis services to stop and disable.

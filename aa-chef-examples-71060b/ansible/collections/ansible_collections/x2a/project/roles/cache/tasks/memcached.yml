@@ -1,0 +1,50 @@
+---
+- name: Install Memcached
+  ansible.builtin.package:
+    name:
+      - memcached
+    state: present
+
+- name: Configure Memcached on Debian-family hosts
+  ansible.builtin.lineinfile:
+    path: /etc/memcached.conf
+    regexp: "{{ item_cache_memcached[\"regexp\"] }}"
+    line: "{{ item_cache_memcached[\"line\"] }}"
+    state: present
+    create: false
+  when: ansible_facts["os_family"] == "Debian"
+  loop:
+    - regexp: "-m\\s+"
+      line: -m {{ cache_memcached_memory_mb }}
+    - regexp: "-p\\s+"
+      line: -p {{ cache_memcached_port }}
+    - regexp: "-U\\s+"
+      line: -U {{ cache_memcached_udp_port }}
+    - regexp: "-l\\s+"
+      line: -l {{ cache_memcached_listen }}
+    - regexp: "-c\\s+"
+      line: -c {{ cache_memcached_max_connections }}
+    - regexp: "-I\\s+"
+      line: -I {{ cache_memcached_max_object_size }}
+  loop_control:
+    loop_var: item_cache_memcached
+  notify: Restart Memcached
+
+- name: Configure Memcached on RedHat-family hosts
+  ansible.builtin.lineinfile:
+    path: /etc/sysconfig/memcached
+    regexp: ^OPTIONS=
+    line: >-
+      OPTIONS="-m {{ cache_memcached_memory_mb }} -p {{ cache_memcached_port }}
+      -U {{ cache_memcached_udp_port }} -l {{ cache_memcached_listen }}
+      -c {{ cache_memcached_max_connections }} -I {{ cache_memcached_max_object_size }}"
+    state: present
+    create: false
+  when: ansible_facts["os_family"] == "RedHat"
+  notify: Restart Memcached
+
+- name: Enable and start Memcached
+  ansible.builtin.service:
+    name: memcached
+    enabled: true
+    state: started
