@@ -1,0 +1,315 @@
+---
+# Unsupported: ps argument inspection, systemctl cat/show, ownership/mode output,
+# Redis INFO keyspace output, and journal output have no stated expected outcome.
+- name: Verify cache services
+  hosts: all
+  gather_facts: false
+  vars:
+    cache_secure_logging: true
+  tasks:
+    - name: Check that the memcached process is running
+      ansible.builtin.command:
+        argv:
+          - pgrep
+          - -a
+          - memcached
+      changed_when: false
+      register: cache_memcached_process
+
+    - name: Assert that the memcached process is running
+      ansible.builtin.assert:
+        that:
+          - cache_memcached_process.rc == 0
+        fail_msg: Memcached is not running.
+
+    - name: Check that memcached listens on TCP port 11211
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 11211
+        state: started
+        timeout: 3
+
+    - name: Inspect memcached UDP listener on port 11211
+      ansible.builtin.command:
+        argv:
+          - ss
+          - -lunp
+      changed_when: false
+      register: cache_memcached_udp_listeners
+
+    - name: Assert that memcached listens on UDP port 11211
+      ansible.builtin.assert:
+        that:
+          - "cache_memcached_udp_listeners.stdout is regex('(?m).*:11211\\b')"
+        fail_msg: Memcached is not listening on UDP port 11211.
+
+    - name: Query memcached statistics
+      ansible.builtin.command:
+        argv:
+          - nc
+          - -w
+          - '3'
+          - 127.0.0.1
+          - '11211'
+        stdin: "stats\r\n"
+      changed_when: false
+      register: cache_memcached_stats
+
+    - name: Assert that memcached reports a process identifier
+      ansible.builtin.assert:
+        that:
+          - "cache_memcached_stats.stdout is regex('(?m)^STAT pid ')"
+        fail_msg: Memcached did not return its STAT pid value.
+
+    - name: Query memcached settings
+      ansible.builtin.command:
+        argv:
+          - nc
+          - -w
+          - '3'
+          - 127.0.0.1
+          - '11211'
+        stdin: "stats settings\r\n"
+      changed_when: false
+      register: cache_memcached_settings
+
+    - name: Assert that memcached reports configured limits
+      ansible.builtin.assert:
+        that:
+          - "cache_memcached_settings.stdout is regex('(?m)^STAT maxconns ')"
+          - "cache_memcached_settings.stdout is regex('(?m)^STAT item_size_max ')"
+        fail_msg: Memcached did not report the expected settings fields.
+
+    - name: Check that the Redis server process is running
+      ansible.builtin.command:
+        argv:
+          - pgrep
+          - -a
+          - redis-server
+      changed_when: false
+      register: cache_redis_process
+
+    - name: Assert that the Redis server process is running
+      ansible.builtin.assert:
+        that:
+          - cache_redis_process.rc == 0
+        fail_msg: Redis server is not running.
+
+    - name: Check the source-installed Redis version
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/redis-server
+          - -v
+      changed_when: false
+      register: cache_redis_version
+
+    - name: Assert that Redis version 3.2.11 is installed
+      ansible.builtin.assert:
+        that:
+          - "cache_redis_version.stdout is regex('v=3\\.2\\.11')"
+        fail_msg: The source-installed Redis version is not 3.2.11.
+
+    - name: Check that Redis listens on TCP port 6379
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 6379
+        state: started
+        timeout: 3
+
+    - name: Read the Redis configuration
+      ansible.builtin.slurp:
+        src: /etc/redis/6379.conf
+      register: cache_redis_config
+      no_log: "{{ cache_secure_logging }}"
+
+    - name: Assert that Redis configuration directives are present
+      ansible.builtin.assert:
+        that:
+          - "cache_redis_config.content | b64decode is regex('(?m)^port')"
+          - "cache_redis_config.content | b64decode is regex('(?m)^databases')"
+          - "cache_redis_config.content | b64decode is regex('(?m)^tcp-backlog')"
+          - "cache_redis_config.content | b64decode is regex('(?m)^maxclients')"
+          - "cache_redis_config.content | b64decode is regex('(?m)^requirepass')"
+          - "cache_redis_config.content | b64decode is regex('(?m)^syslog-enabled')"
+          - "cache_redis_config.content | b64decode is regex('(?m)^syslog-facility')"
+        fail_msg: Redis configuration is missing a checked directive.
+      no_log: "{{ cache_secure_logging }}"
+
+    - name: Assert that removed Redis directives are absent
+      ansible.builtin.assert:
+        that:
+          - >-
+            not (cache_redis_config.content | b64decode |
+            regex_search('(?m)^(replica-serve-stale-data|replica-read-only|repl-ping-replica-period|client-output-buffer-limit|replica-priority)'))
+        fail_msg: Redis configuration contains directives that must be absent.
+      no_log: "{{ cache_secure_logging }}"
+
+    - name: Ping Redis with authentication
+      ansible.builtin.command:
+        argv:
+          - redis-cli
+          - -h
+          - 127.0.0.1
+          - -p
+          - '6379'
+          - PING
+      environment:
+        REDISCLI_AUTH: "{{ redis_6379_requirepass }}"
+      changed_when: false
+      register: cache_redis_ping
+      no_log: "{{ cache_secure_logging }}"
+
+    - name: Assert that authenticated Redis ping succeeds
+      ansible.builtin.assert:
+        that:
+          - cache_redis_ping.rc == 0
+          - cache_redis_ping.stdout == 'PONG'
+        fail_msg: Authenticated Redis PING did not return PONG.
+      no_log: "{{ cache_secure_logging }}"
+
+    - name: Query Redis server information with authentication
+      ansible.builtin.command:
+        argv:
+          - redis-cli
+          - -h
+          - 127.0.0.1
+          - -p
+          - '6379'
+          - INFO
+          - server
+      environment:
+        REDISCLI_AUTH: "{{ redis_6379_requirepass }}"
+      changed_when: false
+      register: cache_redis_server_info
+      no_log: "{{ cache_secure_logging }}"
+
+    - name: Assert that Redis reports version 3.2.11
+      ansible.builtin.assert:
+        that:
+          - "cache_redis_server_info.stdout is regex('(?m)^redis_version:3\\.2\\.11$')"
+        fail_msg: Redis INFO server did not report version 3.2.11.
+      no_log: "{{ cache_secure_logging }}"
+
+    - name: Read the Redis systemd descriptor limit
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - redis@6379
+          - --property=LimitNOFILE
+      changed_when: false
+      register: cache_redis_systemd_limit
+
+    - name: Assert that Redis systemd descriptor limit is 10032
+      ansible.builtin.assert:
+        that:
+          - cache_redis_systemd_limit.stdout == 'LimitNOFILE=10032'
+        fail_msg: Redis systemd LimitNOFILE is not 10032.
+
+    - name: Find the Redis server process identifier
+      ansible.builtin.command:
+        argv:
+          - pgrep
+          - -o
+          - redis-server
+      changed_when: false
+      register: cache_redis_pid
+
+    - name: Read the Redis process limits
+      ansible.builtin.slurp:
+        src: "/proc/{{ cache_redis_pid.stdout }}/limits"
+      register: cache_redis_process_limits
+
+    - name: Assert that Redis process descriptor limits are 10032
+      ansible.builtin.assert:
+        that:
+          - >-
+            cache_redis_process_limits.content | b64decode is
+            regex('(?m)^Max open files\\s+10032\\s+10032\\s+')
+        fail_msg: Redis process open-file limits are not 10032.
+
+    - name: Check Debian vendor Redis service enablement
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-enabled
+          - redis-server
+      changed_when: false
+      failed_when: false
+      register: cache_debian_vendor_redis_enabled
+
+    - name: Check Debian vendor Redis service activity
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - redis-server
+      changed_when: false
+      failed_when: false
+      register: cache_debian_vendor_redis_active
+
+    - name: Assert that Debian vendor Redis service is disabled and inactive
+      ansible.builtin.assert:
+        that:
+          - cache_debian_vendor_redis_enabled.stdout != 'enabled'
+          - cache_debian_vendor_redis_active.stdout != 'active'
+        fail_msg: Debian vendor Redis service is enabled or active.
+
+    - name: Check RHEL vendor Redis service enablement
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-enabled
+          - redis
+      changed_when: false
+      failed_when: false
+      register: cache_rhel_vendor_redis_enabled
+
+    - name: Check RHEL vendor Redis service activity
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - redis
+      changed_when: false
+      failed_when: false
+      register: cache_rhel_vendor_redis_active
+
+    - name: Assert that RHEL vendor Redis service is disabled and inactive
+      ansible.builtin.assert:
+        that:
+          - cache_rhel_vendor_redis_enabled.stdout != 'enabled'
+          - cache_rhel_vendor_redis_active.stdout != 'active'
+        fail_msg: RHEL vendor Redis service is enabled or active.
+
+    - name: Check intended Redis service enablement
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-enabled
+          - redis@6379
+      changed_when: false
+      register: cache_redis_enabled
+
+    - name: Assert that intended Redis service is enabled
+      ansible.builtin.assert:
+        that:
+          - cache_redis_enabled.rc == 0
+          - cache_redis_enabled.stdout == 'enabled'
+        fail_msg: Redis instance redis@6379 is not enabled.
+
+    - name: Check intended Redis service activity
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-active
+          - redis@6379
+      changed_when: false
+      register: cache_redis_active
+
+    - name: Assert that intended Redis service is active
+      ansible.builtin.assert:
+        that:
+          - cache_redis_active.rc == 0
+          - cache_redis_active.stdout == 'active'
+        fail_msg: Redis instance redis@6379 is not active.

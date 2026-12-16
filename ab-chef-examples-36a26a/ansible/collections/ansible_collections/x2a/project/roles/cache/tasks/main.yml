@@ -1,0 +1,55 @@
+---
+- name: Validate credential variables
+  ansible.builtin.include_tasks: validate_credentials.yml
+
+- name: Configure and start Memcached
+  ansible.builtin.include_tasks: memcached.yml
+
+- name: Ensure Redis group exists
+  ansible.builtin.group:
+    name: "{{ cache_redis_group }}"
+    system: true
+    state: present
+
+- name: Ensure Redis user exists
+  ansible.builtin.user:
+    name: "{{ cache_redis_user }}"
+    group: "{{ cache_redis_group }}"
+    system: true
+    create_home: false
+    state: present
+
+- name: Create Redis log directory
+  ansible.builtin.file:
+    path: "{{ cache_redis_log_dir }}" # noqa: R114 - path is a role default, not user input
+    state: directory
+    owner: "{{ cache_redis_user }}"
+    group: "{{ cache_redis_group }}"
+    mode: "0755"
+
+- name: Configure Redis instance # noqa: L038 - eloy.redis.redis is an external dependency resolved by the deployment environment
+  ansible.builtin.include_role:
+    name: eloy.redis.redis
+  no_log: "{{ cache_secure_logging }}"
+  vars:
+    redis_install_method: "{{ cache_redis_install_method }}"
+    redis_version: "{{ cache_redis_version }}"
+    redis_port: "{{ cache_redis_port }}"
+    redis_requirepass: "{{ password }}"
+    redis_rdb_enabled: "{{ cache_redis_rdb_enabled }}"
+    redis_aof_enabled: "{{ cache_redis_aof_enabled }}"
+    redis_replication_enabled: "{{ cache_redis_replication_enabled }}"
+    redis_cluster_enabled: "{{ cache_redis_cluster_enabled }}"
+    redis_sentinel_enabled: "{{ cache_redis_sentinel_enabled }}"
+    redis_maxclients: "{{ cache_redis_maxclients }}"
+    redis_tcp_backlog: "{{ cache_redis_tcp_backlog }}"
+    redis_databases: "{{ cache_redis_databases }}"
+    redis_syslog_enabled: "{{ cache_redis_syslog_enabled }}"
+    redis_syslog_facility: "{{ cache_redis_syslog_facility }}"
+    redis_user: "{{ cache_redis_user }}"
+    redis_group: "{{ cache_redis_group }}"
+    redis_config_dir: "{{ cache_redis_config_dir }}"
+    redis_data_dir: "{{ cache_redis_data_dir }}"
+    redis_runtime_dir: "{{ cache_redis_runtime_dir }}"
+    redis_log_dir: "{{ cache_redis_log_dir }}"
+    redis_service_name: "{{ cache_redis_service_name }}"

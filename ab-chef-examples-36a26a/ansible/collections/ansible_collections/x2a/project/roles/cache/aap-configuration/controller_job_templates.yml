@@ -1,0 +1,11 @@
+---
+controller_templates:
+- name: ab-chef-examples-36a26a_cache
+  organization: Default
+  project: ab-chef-examples-36a26a
+  job_type: run
+  playbook: ansible/run_cache.yml
+  inventory: ab-chef-examples-36a26a_inventory
+  prevent_instance_group_fallback: false
+  credentials:
+  - Redis 6379 Authentication - cache
