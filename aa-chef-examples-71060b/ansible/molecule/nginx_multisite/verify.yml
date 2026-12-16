@@ -1,0 +1,304 @@
+---
+# Unsupported diagnostic-only checks: document-root and TLS file ownership/mode output,
+# sysctl value output, Nginx/Fail2ban and application log review, and UFW verbose status.
+- name: Verify nginx multisite deployment
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Collect service facts
+      ansible.builtin.service_facts:
+
+    - name: Assert nginx and Fail2ban services are running
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['services'][item_nginx_multisite]['state'] == 'running'
+        fail_msg: Required service is not running.
+        success_msg: Required service is running.
+      loop:
+        - nginx.service
+        - fail2ban.service
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Check nginx and Fail2ban systemd status
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - status
+          - "{{ item_nginx_multisite }}"
+          - --no-pager
+      changed_when: false
+      failed_when: false
+      register: systemctl_status_nginx_multisite
+      loop:
+        - nginx
+        - fail2ban
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert nginx and Fail2ban systemd status succeeds
+      ansible.builtin.assert:
+        that:
+          - item_nginx_multisite['rc'] == 0
+        fail_msg: A required service did not report a successful systemd status.
+        success_msg: Required service reports a successful systemd status.
+      loop: "{{ systemctl_status_nginx_multisite['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Check nginx and Fail2ban are enabled
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - is-enabled
+          - "{{ item_nginx_multisite }}"
+      changed_when: false
+      failed_when: false
+      register: systemctl_enabled_nginx_multisite
+      loop:
+        - nginx
+        - fail2ban
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert nginx and Fail2ban are enabled
+      ansible.builtin.assert:
+        that:
+          - item_nginx_multisite['rc'] == 0
+          - item_nginx_multisite['stdout'] == 'enabled'
+        fail_msg: A required service is not enabled.
+        success_msg: Required service is enabled.
+      loop: "{{ systemctl_enabled_nginx_multisite['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Validate Nginx configuration
+      ansible.builtin.command:
+        argv:
+          - nginx
+          - -t
+      changed_when: false
+      register: nginx_config_test_nginx_multisite
+
+    - name: Assert Nginx configuration is valid
+      ansible.builtin.assert:
+        that:
+          - nginx_config_test_nginx_multisite['rc'] == 0
+        fail_msg: Nginx configuration validation failed.
+        success_msg: Nginx configuration validation passed.
+
+    - name: Read global Nginx security configuration
+      ansible.builtin.slurp:
+        src: /etc/nginx/conf.d/security.conf
+      register: nginx_security_config_nginx_multisite
+
+    - name: Assert global Nginx security settings
+      ansible.builtin.assert:
+        that:
+          - "'server_tokens off' in (nginx_security_config_nginx_multisite['content'] | b64decode)"
+          - "'client_max_body_size 1k' in (nginx_security_config_nginx_multisite['content'] | b64decode)"
+          - "'ssl_protocols TLSv1.2 TLSv1.3' in (nginx_security_config_nginx_multisite['content'] | b64decode)"
+        fail_msg: Global Nginx security settings are incomplete.
+        success_msg: Global Nginx security settings are present.
+
+    - name: Check site files and enabled-site symlinks
+      ansible.builtin.stat:
+        path: "{{ item_nginx_multisite['path'] }}"
+      register: nginx_site_paths_nginx_multisite
+      loop:
+        - path: /etc/nginx/sites-available/test.cluster.local
+          type: file
+        - path: /etc/nginx/sites-enabled/test.cluster.local
+          type: link
+        - path: /etc/nginx/sites-available/ci.cluster.local
+          type: file
+        - path: /etc/nginx/sites-enabled/ci.cluster.local
+          type: link
+        - path: /etc/nginx/sites-available/status.cluster.local
+          type: file
+        - path: /etc/nginx/sites-enabled/status.cluster.local
+          type: link
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert site files and enabled-site symlinks exist
+      ansible.builtin.assert:
+        that:
+          - item_nginx_multisite['stat']['exists']
+          - item_nginx_multisite['stat']['isreg'] if item_nginx_multisite['item']['type'] == 'file' else item_nginx_multisite['stat']['islnk']
+        fail_msg: A required Nginx site file or enabled-site symlink is missing.
+        success_msg: Required Nginx site files and enabled-site symlinks exist.
+      loop: "{{ nginx_site_paths_nginx_multisite['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Check default Nginx site is absent
+      ansible.builtin.stat:
+        path: /etc/nginx/sites-enabled/default
+      register: nginx_default_site_nginx_multisite
+
+    - name: Assert default Nginx site is absent
+      ansible.builtin.assert:
+        that:
+          - not nginx_default_site_nginx_multisite['stat']['exists']
+        fail_msg: Default Nginx site is present.
+        success_msg: Default Nginx site is absent.
+
+    - name: Read SSH daemon configuration
+      ansible.builtin.slurp:
+        src: /etc/ssh/sshd_config
+      register: sshd_config_nginx_multisite
+
+    - name: Assert SSH hardening settings
+      ansible.builtin.assert:
+        that:
+          - "(sshd_config_nginx_multisite['content'] | b64decode) is search('(?m)^PermitRootLogin no$')"
+          - "(sshd_config_nginx_multisite['content'] | b64decode) is search('(?m)^PasswordAuthentication no$')"
+        fail_msg: SSH root-login or password-authentication hardening is not configured.
+        success_msg: SSH hardening settings are configured.
+
+    - name: Check UFW allows required TCP ports
+      ansible.builtin.command:
+        argv:
+          - ufw
+          - status
+      changed_when: false
+      register: ufw_status_nginx_multisite
+
+    - name: Assert UFW allows SSH, HTTP, and HTTPS
+      ansible.builtin.assert:
+        that:
+          - "'22/tcp' in ufw_status_nginx_multisite['stdout']"
+          - "'80/tcp' in ufw_status_nginx_multisite['stdout']"
+          - "'443/tcp' in ufw_status_nginx_multisite['stdout']"
+        fail_msg: UFW does not list all required TCP ports.
+        success_msg: UFW lists all required TCP ports.
+
+    - name: Check Nginx HTTP and HTTPS listeners
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ item_nginx_multisite }}"
+        state: started
+        timeout: 1
+      loop:
+        - 80
+        - 443
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Check HTTP redirects for configured sites
+      ansible.builtin.uri:
+        url: http://127.0.0.1/
+        method: HEAD
+        headers:
+          Host: "{{ item_nginx_multisite['hostname'] }}"
+        follow_redirects: none
+        status_code: 301
+      register: http_redirects_nginx_multisite
+      loop:
+        - hostname: test.cluster.local
+        - hostname: ci.cluster.local
+        - hostname: status.cluster.local
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert HTTP redirects target HTTPS for configured sites
+      ansible.builtin.assert:
+        that:
+          - item_nginx_multisite['location'] == 'https://' ~ item_nginx_multisite['item']['hostname'] ~ '/'
+        fail_msg: A configured site does not redirect HTTP to its HTTPS URL.
+        success_msg: Configured sites redirect HTTP to HTTPS.
+      loop: "{{ http_redirects_nginx_multisite['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Check HTTPS responses for configured sites
+      ansible.builtin.uri:
+        url: https://127.0.0.1/
+        method: HEAD
+        headers:
+          Host: "{{ item_nginx_multisite['hostname'] }}"
+        validate_certs: false
+        status_code: 200
+      loop:
+        - hostname: test.cluster.local
+        - hostname: ci.cluster.local
+        - hostname: status.cluster.local
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Inspect certificates for expected subject and validity fields
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - x509
+          - -in
+          - "{{ item_nginx_multisite['certificate'] }}"
+          - -noout
+          - -subject
+          - -dates
+      changed_when: false
+      register: certificate_details_nginx_multisite
+      loop:
+        - hostname: test.cluster.local
+          certificate: /etc/ssl/certs/test.cluster.local.crt
+        - hostname: ci.cluster.local
+          certificate: /etc/ssl/certs/ci.cluster.local.crt
+        - hostname: status.cluster.local
+          certificate: /etc/ssl/certs/status.cluster.local.crt
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert certificates have expected CN and validity fields
+      ansible.builtin.assert:
+        that:
+          - item_nginx_multisite['stdout'] is search('CN = ' ~ item_nginx_multisite['item']['hostname'])
+          - item_nginx_multisite['stdout'] is search('notBefore=')
+          - item_nginx_multisite['stdout'] is search('notAfter=')
+        fail_msg: A certificate subject or validity field is missing.
+        success_msg: Certificate subjects and validity fields are present.
+      loop: "{{ certificate_details_nginx_multisite['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Check Fail2ban status and configured jails
+      ansible.builtin.command:
+        argv:
+          - fail2ban-client
+          - status
+          - "{{ item_nginx_multisite }}"
+      changed_when: false
+      failed_when: false
+      register: fail2ban_jails_nginx_multisite
+      loop:
+        - sshd
+        - nginx-http-auth
+        - nginx-limit-req
+        - nginx-botsearch
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert configured Fail2ban jails report status
+      ansible.builtin.assert:
+        that:
+          - item_nginx_multisite['rc'] == 0
+        fail_msg: A configured Fail2ban jail did not report status.
+        success_msg: Configured Fail2ban jail reports status.
+      loop: "{{ fail2ban_jails_nginx_multisite['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Check overall Fail2ban status
+      ansible.builtin.command:
+        argv:
+          - fail2ban-client
+          - status
+      changed_when: false
+      register: fail2ban_status_nginx_multisite
+
+    - name: Assert overall Fail2ban status succeeds
+      ansible.builtin.assert:
+        that:
+          - fail2ban_status_nginx_multisite['rc'] == 0
+        fail_msg: Fail2ban did not report status.
+        success_msg: Fail2ban reports status.
