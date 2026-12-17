@@ -1,0 +1,14 @@
+{
+  "phase": "migrate",
+  "agents_run": 1,
+  "total_findings": 2,
+  "total_critical_findings": 2,
+  "agents": [
+    {
+      "name": "No sshd config",
+      "findings": 2,
+      "critical_findings": 2,
+      "summary": "Two critical findings were identified: the role modifies SSH daemon authentication configuration and creates a system group."
+    }
+  ]
+}
