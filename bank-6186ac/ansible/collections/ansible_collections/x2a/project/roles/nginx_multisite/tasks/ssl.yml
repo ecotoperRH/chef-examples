@@ -1,0 +1,88 @@
+---
+- name: Install TLS packages
+  ansible.builtin.package:
+    name:
+      - openssl
+      - ca-certificates
+    state: present
+
+- name: Create TLS certificate group
+  ansible.builtin.group:
+    name: ssl-cert
+    state: present
+
+- name: Create certificate directory
+  ansible.builtin.file:
+    path: "{{ nginx_multisite_certificate_path }}" # noqa: R114 - path is defined by this role's defaults
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create private-key directory
+  ansible.builtin.file:
+    path: "{{ nginx_multisite_private_key_path }}" # noqa: R114 - path is defined by this role's defaults
+    state: directory
+    owner: root
+    group: ssl-cert
+    mode: "0710"
+
+- name: Check for existing TLS certificates
+  ansible.builtin.stat:
+    path: "{{ nginx_multisite_certificate_path }}/{{ item_nginx_multisite['key'] }}.crt"
+  when: item_nginx_multisite['value']['ssl_enabled']
+  loop: "{{ nginx_multisite_sites | dict2items }}"
+  loop_control:
+    loop_var: item_nginx_multisite
+    index_var: nginx_multisite_site_index
+  register: nginx_multisite_certificate_stats
+
+- name: Check for existing TLS private keys
+  ansible.builtin.stat:
+    path: "{{ nginx_multisite_private_key_path }}/{{ item_nginx_multisite['key'] }}.key"
+  when: item_nginx_multisite['value']['ssl_enabled']
+  loop: "{{ nginx_multisite_sites | dict2items }}"
+  loop_control:
+    loop_var: item_nginx_multisite
+    index_var: nginx_multisite_site_index
+  register: nginx_multisite_private_key_stats
+
+- name: Generate self-signed TLS certificates # noqa: L039, R101 - certificate statistics are registered by the preceding stat tasks; command arguments come from role defaults and the role-defined sites dictionary
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - req
+      - -x509
+      - -nodes
+      - -days
+      - "365"
+      - -newkey
+      - rsa:2048
+      - -keyout
+      - "{{ nginx_multisite_private_key_path }}/{{ item_nginx_multisite['key'] }}.key"
+      - -out
+      - "{{ nginx_multisite_certificate_path }}/{{ item_nginx_multisite['key'] }}.crt"
+      - -subj
+      - "/C=US/ST=Example/L=Example/O=Example Org/OU=IT/CN={{ item_nginx_multisite['key'] }}/emailAddress=admin@example.com"
+  when:
+    - item_nginx_multisite['value']['ssl_enabled']
+    - >-
+      not nginx_multisite_certificate_stats.results[nginx_multisite_site_index].stat.exists
+      or not nginx_multisite_private_key_stats.results[nginx_multisite_site_index].stat.exists
+  loop: "{{ nginx_multisite_sites | dict2items }}"
+  loop_control:
+    loop_var: item_nginx_multisite
+    index_var: nginx_multisite_site_index
+  notify: Validate and reload Nginx
+
+- name: Set TLS private-key ownership and permissions
+  ansible.builtin.file:
+    path: "{{ nginx_multisite_private_key_path }}/{{ item_nginx_multisite['key'] }}.key" # noqa: R114 - path from role-defined sites dict, not user input
+    state: file
+    owner: root
+    group: ssl-cert
+    mode: "0640"
+  when: item_nginx_multisite['value']['ssl_enabled']
+  loop: "{{ nginx_multisite_sites | dict2items }}"
+  loop_control:
+    loop_var: item_nginx_multisite

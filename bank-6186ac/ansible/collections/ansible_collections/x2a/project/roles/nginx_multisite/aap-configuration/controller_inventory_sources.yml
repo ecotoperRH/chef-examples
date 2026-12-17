@@ -1,0 +1,10 @@
+---
+controller_inventory_sources:
+- name: bank-6186ac_project_inventory
+  inventory: bank-6186ac_inventory
+  organization: Default
+  source: scm
+  source_project: bank-6186ac
+  source_path: ansible/inventory/hosts.yml
+  overwrite: true
+  update_on_launch: true

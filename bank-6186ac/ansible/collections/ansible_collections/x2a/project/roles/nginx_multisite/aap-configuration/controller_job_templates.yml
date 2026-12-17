@@ -1,0 +1,9 @@
+---
+controller_templates:
+- name: bank-6186ac_nginx_multisite
+  organization: Default
+  project: bank-6186ac
+  job_type: run
+  playbook: ansible/run_nginx_multisite.yml
+  inventory: bank-6186ac_inventory
+  prevent_instance_group_fallback: false

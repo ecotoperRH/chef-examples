@@ -1,0 +1,239 @@
+---
+# Unsupported output-only diagnostics: `ufw status verbose`, private-key `stat` output,
+# certificate validity dates, and resolved enabled-site symlink targets have no stated outcome.
+- name: Verify nginx multisite deployment
+  hosts: all
+  gather_facts: false
+  vars:
+    nginx_multisite_sites:
+      - name: test.cluster.local
+        root: /opt/server/test
+      - name: ci.cluster.local
+        root: /opt/server/ci
+      - name: status.cluster.local
+        root: /opt/server/status
+  tasks:
+    - name: Collect package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Assert required packages are installed
+      ansible.builtin.assert:
+        that:
+          - "item_nginx_multisite in ansible_facts['packages']"
+        fail_msg: A required package is not installed.
+        success_msg: Required package is installed.
+      loop: [nginx, fail2ban, ufw, openssl, ca-certificates]
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Collect service facts
+      ansible.builtin.service_facts:
+
+    - name: Assert required services are running
+      ansible.builtin.assert:
+        that:
+          - "item_nginx_multisite in ansible_facts['services']"
+          - "ansible_facts['services'][item_nginx_multisite]['state'] == 'running'"
+        fail_msg: A required service is not running.
+        success_msg: Required service is running.
+      loop: [nginx.service, fail2ban.service, ssh.service]
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Validate Nginx configuration
+      ansible.builtin.command:
+        argv: [nginx, -t]
+      changed_when: false
+      register: nginx_multisite_nginx_test
+
+    - name: Assert Nginx configuration is valid
+      ansible.builtin.assert:
+        that:
+          - nginx_multisite_nginx_test.rc == 0
+        fail_msg: Nginx configuration validation failed.
+        success_msg: Nginx configuration validation succeeded.
+
+    - name: Read UFW status
+      ansible.builtin.command:
+        argv: [ufw, status]
+      changed_when: false
+      register: nginx_multisite_ufw_status
+
+    - name: Assert UFW permits SSH HTTP and HTTPS
+      ansible.builtin.assert:
+        that:
+          - "nginx_multisite_ufw_status.stdout is search('22/tcp|OpenSSH')"
+          - "nginx_multisite_ufw_status.stdout is search('80/tcp|HTTP')"
+          - "nginx_multisite_ufw_status.stdout is search('443/tcp|HTTPS')"
+        fail_msg: UFW does not show all required rules.
+        success_msg: UFW shows all required rules.
+
+    - name: Read SSH daemon configuration
+      ansible.builtin.slurp:
+        src: /etc/ssh/sshd_config
+      register: nginx_multisite_sshd_config
+
+    - name: Assert SSH hardening directives
+      ansible.builtin.assert:
+        that:
+          - "(nginx_multisite_sshd_config['content'] | b64decode) is search('(?m)^PermitRootLogin no$')"
+          - "(nginx_multisite_sshd_config['content'] | b64decode) is search('(?m)^PasswordAuthentication no$')"
+        fail_msg: Required SSH hardening directives are absent.
+        success_msg: Required SSH hardening directives are present.
+
+    - name: Inspect rendered security files
+      ansible.builtin.stat:
+        path: "{{ item_nginx_multisite }}"
+      register: nginx_multisite_security_files
+      loop:
+        - /etc/fail2ban/jail.local
+        - /etc/sysctl.d/99-security.conf
+        - /etc/nginx/nginx.conf
+        - /etc/nginx/conf.d/security.conf
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert rendered security files exist
+      ansible.builtin.assert:
+        that:
+          - "item_nginx_multisite['stat']['isreg']"
+        fail_msg: A required rendered file is missing.
+        success_msg: Required rendered file exists.
+      loop: "{{ nginx_multisite_security_files['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Inspect site artifacts
+      ansible.builtin.stat:
+        path: "{{ item_nginx_multisite['path'] }}"
+      register: nginx_multisite_site_artifacts
+      loop:
+        - { path: /opt/server/test, type: directory }
+        - { path: /opt/server/test/index.html, type: file }
+        - { path: /etc/nginx/sites-available/test.cluster.local, type: file }
+        - { path: /etc/nginx/sites-enabled/test.cluster.local, type: link }
+        - { path: /etc/ssl/certs/test.cluster.local.crt, type: file }
+        - { path: /etc/ssl/private/test.cluster.local.key, type: file }
+        - { path: /opt/server/ci, type: directory }
+        - { path: /opt/server/ci/index.html, type: file }
+        - { path: /etc/nginx/sites-available/ci.cluster.local, type: file }
+        - { path: /etc/nginx/sites-enabled/ci.cluster.local, type: link }
+        - { path: /etc/ssl/certs/ci.cluster.local.crt, type: file }
+        - { path: /etc/ssl/private/ci.cluster.local.key, type: file }
+        - { path: /opt/server/status, type: directory }
+        - { path: /opt/server/status/index.html, type: file }
+        - { path: /etc/nginx/sites-available/status.cluster.local, type: file }
+        - { path: /etc/nginx/sites-enabled/status.cluster.local, type: link }
+        - { path: /etc/ssl/certs/status.cluster.local.crt, type: file }
+        - { path: /etc/ssl/private/status.cluster.local.key, type: file }
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert site artifacts have expected types
+      ansible.builtin.assert:
+        that:
+          - "item_nginx_multisite['stat']['exists']"
+          - >-
+            (item_nginx_multisite['item']['type'] == 'directory' and item_nginx_multisite['stat']['isdir'])
+            or (item_nginx_multisite['item']['type'] == 'file' and item_nginx_multisite['stat']['isreg'])
+            or (item_nginx_multisite['item']['type'] == 'link' and item_nginx_multisite['stat']['islnk'])
+        fail_msg: A required site artifact is missing or has the wrong type.
+        success_msg: Required site artifact has the expected type.
+      loop: "{{ nginx_multisite_site_artifacts['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Read site configuration files
+      ansible.builtin.slurp:
+        src: "/etc/nginx/sites-available/{{ item_nginx_multisite['name'] }}"
+      register: nginx_multisite_site_configs
+      loop: "{{ nginx_multisite_sites }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert site configuration files contain hostnames
+      ansible.builtin.assert:
+        that:
+          - "(item_nginx_multisite['content'] | b64decode) is search(item_nginx_multisite['item']['name'])"
+        fail_msg: A site configuration does not contain its expected hostname.
+        success_msg: Site configuration contains its expected hostname.
+      loop: "{{ nginx_multisite_site_configs['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Read TLS certificate subjects
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - x509
+          - -in
+          - "/etc/ssl/certs/{{ item_nginx_multisite['name'] }}.crt"
+          - -noout
+          - -subject
+      changed_when: false
+      register: nginx_multisite_certificate_subjects
+      loop: "{{ nginx_multisite_sites }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert TLS certificate subjects match hostnames
+      ansible.builtin.assert:
+        that:
+          - "item_nginx_multisite['stdout'] is search('CN = ' ~ item_nginx_multisite['item']['name'])"
+        fail_msg: A TLS certificate subject does not match its hostname.
+        success_msg: TLS certificate subject matches its hostname.
+      loop: "{{ nginx_multisite_certificate_subjects['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Inspect default enabled site
+      ansible.builtin.stat:
+        path: /etc/nginx/sites-enabled/default
+      register: nginx_multisite_default_site
+
+    - name: Assert default enabled site is absent
+      ansible.builtin.assert:
+        that:
+          - "not nginx_multisite_default_site['stat']['exists']"
+        fail_msg: The default enabled Nginx site is present.
+        success_msg: The default enabled Nginx site is absent.
+
+    - name: Read listening TCP sockets
+      ansible.builtin.command:
+        argv: [ss, -tlnp]
+      changed_when: false
+      register: nginx_multisite_listening_sockets
+
+    - name: Assert SSH HTTP and HTTPS listeners are present
+      ansible.builtin.assert:
+        that:
+          - "nginx_multisite_listening_sockets.stdout is search(':22\\b')"
+          - "nginx_multisite_listening_sockets.stdout is search(':80\\b')"
+          - "nginx_multisite_listening_sockets.stdout is search(':443\\b')"
+        fail_msg: One or more expected listeners are absent.
+        success_msg: SSH HTTP and HTTPS listeners are present.
+
+    - name: Check HTTPS endpoints
+      ansible.builtin.command:
+        argv:
+          - curl
+          - -ksSI
+          - --resolve
+          - "{{ item_nginx_multisite['name'] }}:443:127.0.0.1"
+          - "https://{{ item_nginx_multisite['name'] }}/"
+      changed_when: false
+      register: nginx_multisite_https_endpoints
+      loop: "{{ nginx_multisite_sites }}"
+      loop_control:
+        loop_var: item_nginx_multisite
+
+    - name: Assert HTTPS endpoint checks succeed
+      ansible.builtin.assert:
+        that:
+          - "item_nginx_multisite['rc'] == 0"
+        fail_msg: A configured HTTPS endpoint check failed.
+        success_msg: Configured HTTPS endpoint check succeeded.
+      loop: "{{ nginx_multisite_https_endpoints['results'] }}"
+      loop_control:
+        loop_var: item_nginx_multisite
