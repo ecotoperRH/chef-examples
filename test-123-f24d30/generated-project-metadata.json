@@ -1,0 +1,20 @@
+[
+  {
+    "name": "cache",
+    "path": "cookbooks/cache",
+    "description": "Installs and enables Memcached and Redis, configures Redis authentication and logging, and applies post-install Redis configuration cleanup.",
+    "technology": "Chef"
+  },
+  {
+    "name": "fastapi-tutorial",
+    "path": "cookbooks/fastapi-tutorial",
+    "description": "Deploys the FastAPI tutorial application with a Python virtual environment, local PostgreSQL database and user, environment configuration, and a Uvicorn systemd service.",
+    "technology": "Chef"
+  },
+  {
+    "name": "nginx-multisite",
+    "path": "cookbooks/nginx-multisite",
+    "description": "Configures a hardened Nginx static multi-site server for test.cluster.local, ci.cluster.local, and status.cluster.local, including site content and self-signed TLS certificates.",
+    "technology": "Chef"
+  }
+]
